@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/MotorDArranque.Core/MotorDArranque.Core.csproj" />
+    <Project Path="src/MotorDArranque.Tui/MotorDArranque.Tui.csproj" />
+    <Project Path="src/TeleDroid/TeleDroid.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/MotorDArranque.Core.Tests/MotorDArranque.Core.Tests.csproj" />
+  </Folder>
+</Solution>

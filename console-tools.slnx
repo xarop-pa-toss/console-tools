@@ -1,7 +1,0 @@
-<Solution>
-  <Folder Name="/src/">
-    <Project Path="src/MotorDArranque-Test/MotorDArranque-Test.csproj" />
-    <Project Path="src/MotorDArranque/MotorDArranque.csproj" />
-    <Project Path="src/TeleDroid/TeleDroid.csproj" />
-  </Folder>
-</Solution>

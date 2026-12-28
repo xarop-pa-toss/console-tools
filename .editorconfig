@@ -1,0 +1,14 @@
+# MotorDArranque — repo-wide text conventions.
+# Added in Phase 0A (repo hygiene): encoding, newline and indentation only.
+# No formatting/analyzer policy is implied by this file.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = crlf
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+
+[*.{json,csproj,slnx,props,targets}]
+indent_size = 2
