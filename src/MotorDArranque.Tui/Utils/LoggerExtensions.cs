@@ -1,41 +1,49 @@
 using Microsoft.Extensions.Logging;
-using Spectre.Console;
+
 namespace MotorDArranque.Tui.Utils;
 
+/// <summary>
+/// Pairs "log to the file at the right level" with "show the matching Spectre panel".
+/// </summary>
+/// <remarks>
+/// Each method maps to exactly one level and one panel. The old helpers rendered the error panel from
+/// <c>MyLogInfo</c>, so every message — including plain information — was shown as an error.
+/// </remarks>
 public static class LoggerExtensions
 {
-    public static void MyLogInfo(this ILogger logger, string mensagem, bool tambemConsola = true)
+    /// <summary>Logs at <see cref="LogLevel.Information"/> and shows the info panel.</summary>
+    public static void WriteInfo(this ILogger logger, string? message)
     {
-        logger.LogInformation(mensagem);
-        
-        if (tambemConsola)
-            Mensagens.ErroPanel(mensagem);
-    }
-
-    public static void MyLogAviso(this ILogger logger, string mensagem, bool tambemConsola = true)
-    {
-        logger.LogWarning(mensagem);
-
-        if (tambemConsola)
-            Mensagens.AvisoPanel(mensagem);
-    }
-
-    public static void MyLogErro(this ILogger logger, string mensagem, bool tambemConsola = true)
-    {
-        logger.LogError(mensagem);
-
-        if (tambemConsola)
-            Mensagens.ErroPanel(mensagem);
-    }
-    
-    public static void MyLogErro(this ILogger logger, string mensagem, Exception ex, bool tambemConsola = true)
-    {
-        logger.LogError(ex, mensagem);
-
-        if (tambemConsola)
+        if (string.IsNullOrWhiteSpace(message))
         {
-            Mensagens.ErroPanel(mensagem);
-            AnsiConsole.WriteException(ex);
+            return;
         }
+
+        logger.LogInformation("{Message}", message);
+        Panels.Info(message);
+    }
+
+    /// <summary>Logs at <see cref="LogLevel.Warning"/> and shows the warning panel.</summary>
+    public static void WriteWarning(this ILogger logger, string? message)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            return;
+        }
+
+        logger.LogWarning("{Message}", message);
+        Panels.Warning(message);
+    }
+
+    /// <summary>Logs at <see cref="LogLevel.Error"/> and shows the error panel.</summary>
+    public static void WriteError(this ILogger logger, string? message)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            return;
+        }
+
+        logger.LogError("{Message}", message);
+        Panels.Error(message);
     }
 }

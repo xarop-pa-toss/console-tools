@@ -7,6 +7,7 @@
     <AssemblyName>MotorDArranque.Tui</AssemblyName>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
 
   <ItemGroup>
@@ -19,12 +20,14 @@
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1" />
     <PackageReference Include="Microsoft.Extensions.Logging" Version="11.0.1" />
     <PackageReference Include="Spectre.Console" Version="0.57.2" />
-    <PackageReference Include="System.Management" Version="10.0.2" />
-    <PackageReference Include="WGet.NET" Version="4.4.1" />
   </ItemGroup>
 
   <ItemGroup>
-    <Folder Include="Menus\" />
+    <ProjectReference Include="..\MotorDArranque.Core\MotorDArranque.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="MotorDArranque.Tui.Tests" />
   </ItemGroup>
 
 </Project>

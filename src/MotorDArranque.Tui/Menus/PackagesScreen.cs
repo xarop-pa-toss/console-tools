@@ -1,0 +1,129 @@
+using Microsoft.Extensions.Logging;
+using MotorDArranque.Core.Results;
+using MotorDArranque.Core.Software;
+using MotorDArranque.Core.Tools;
+using MotorDArranque.Tui.Presentation;
+using MotorDArranque.Tui.Utils;
+using Spectre.Console;
+
+namespace MotorDArranque.Tui.Menus;
+
+/// <summary>
+/// "Pacotes de Programas": export the installed software as a manifest file and import a manifest back
+/// through Core's <see cref="ISoftwareTool.ExportManifestAsync"/> / <see cref="ISoftwareTool.ImportManifestAsync"/>.
+/// </summary>
+public sealed class PackagesScreen(ISoftwareTool softwareTool, ILogger<PackagesScreen> logger)
+{
+    private enum PackagesAction
+    {
+        Export,
+        Import,
+        Back,
+    }
+
+    /// <summary>Runs the packages submenu and returns the outcome of the chosen action.</summary>
+    public async Task<UiResult> RunAsync(CancellationToken cancellationToken = default)
+    {
+        PackagesAction action = AnsiConsole.Prompt(
+            new SelectionPrompt<PackagesAction>()
+                .Title("[bold]Pacotes de Programas[/]")
+                .PageSize(10)
+                .AddChoices(PackagesAction.Export, PackagesAction.Import, PackagesAction.Back)
+                .UseConverter(ActionLabel)
+                .HighlightStyle(Styles.Highlight));
+
+        return action switch
+        {
+            PackagesAction.Export => await ExportAsync(cancellationToken),
+            PackagesAction.Import => await ImportAsync(cancellationToken),
+            _ => UiResult.Nothing(),
+        };
+    }
+
+    private async Task<UiResult> ExportAsync(CancellationToken cancellationToken)
+    {
+        OperationResult<PackageManifest> exported = await AnsiConsole.Status()
+            .Spinner(Spinner.Known.Dots)
+            .StartAsync("A exportar o manifesto...", _ => softwareTool.ExportManifestAsync(progress: null, cancellationToken));
+
+        if (!exported.IsSuccess || exported.Value is null)
+        {
+            return UiResult.Failure(ErrorText.Describe(exported.Error, "Não foi possível exportar o manifesto."));
+        }
+
+        PackageManifest manifest = exported.Value;
+
+        try
+        {
+            Directory.CreateDirectory(AppPaths.ManifestsDirectory);
+            string path = Path.Combine(AppPaths.ManifestsDirectory, $"manifest-{DateTime.Now:yyyyMMdd-HHmmss}.json");
+            await File.WriteAllTextAsync(path, ManifestFile.Serialize(manifest), cancellationToken);
+
+            logger.LogInformation("Export: wrote {Count} package(s) to {Path}.", manifest.Packages.Count, path);
+            return UiResult.Ok($"Manifesto exportado com {manifest.Packages.Count} pacote(s) para {path}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogError(ex, "Export: could not write the manifest file.");
+            return UiResult.Failure($"Não foi possível escrever o manifesto: {ex.Message}");
+        }
+    }
+
+    private async Task<UiResult> ImportAsync(CancellationToken cancellationToken)
+    {
+        string path = AnsiConsole.Prompt(
+            new TextPrompt<string>("[bold]Caminho do ficheiro de manifesto[/]:")
+                .PromptStyle(Styles.Accent)
+                .Validate(value => File.Exists(value)
+                    ? ValidationResult.Success()
+                    : ValidationResult.Error("Ficheiro não encontrado.")));
+
+        string json;
+        try
+        {
+            json = await File.ReadAllTextAsync(path, cancellationToken);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogError(ex, "Import: could not read {Path}.", path);
+            return UiResult.Failure($"Não foi possível ler o ficheiro: {ex.Message}");
+        }
+
+        OperationResult<PackageManifest> parsed = ManifestFile.Parse(json);
+        if (!parsed.IsSuccess || parsed.Value is null)
+        {
+            return UiResult.Failure(ErrorText.Describe(parsed.Error, "O ficheiro não contém um manifesto válido."));
+        }
+
+        PackageManifest manifest = parsed.Value;
+        if (manifest.Packages.Count == 0)
+        {
+            return UiResult.Ok("O manifesto não contém pacotes; nada a importar.");
+        }
+
+        if (!AnsiConsole.Confirm($"Importar {manifest.Packages.Count} pacote(s) de [bold]{Markup.Escape(path)}[/]?"))
+        {
+            logger.LogInformation("Import: cancelled by the operator.");
+            return UiResult.Nothing();
+        }
+
+        OperationResult imported = await AnsiConsole.Status()
+            .Spinner(Spinner.Known.Dots)
+            .StartAsync("A importar o manifesto...", _ => softwareTool.ImportManifestAsync(manifest, progress: null, cancellationToken));
+
+        if (!imported.IsSuccess)
+        {
+            return UiResult.Failure(ErrorText.Describe(imported.Error, "Não foi possível importar o manifesto."));
+        }
+
+        logger.LogInformation("Import: imported {Count} package(s) from {Path}.", manifest.Packages.Count, path);
+        return UiResult.Ok($"Manifesto importado: {manifest.Packages.Count} pacote(s).");
+    }
+
+    private static string ActionLabel(PackagesAction action) => action switch
+    {
+        PackagesAction.Export => "Exportar manifesto dos pacotes instalados",
+        PackagesAction.Import => "Importar manifesto (instalar pacotes)",
+        _ => "Voltar",
+    };
+}

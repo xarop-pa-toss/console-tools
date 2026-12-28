@@ -1,0 +1,111 @@
+using MotorDArranque.Core.Software;
+using MotorDArranque.Tui.Presentation;
+using Spectre.Console;
+
+namespace MotorDArranque.Tui.Rendering;
+
+/// <summary>
+/// Builds the Spectre tables the TUI shows.
+/// </summary>
+/// <remarks>
+/// Replaces the hand-padded multi-column string that used to be fed into a <c>MultiSelectionPrompt</c> title:
+/// Spectre now computes column widths, and every cell is a plain <see cref="Text"/> (never markup), so a
+/// package name or id containing <c>[</c> renders literally instead of being parsed as markup. Nothing here
+/// calls <c>Max()</c> over the rows, so an empty inventory renders an empty table instead of throwing.
+/// </remarks>
+public static class Tables
+{
+    private const string Missing = "—";
+
+    /// <summary>Inventory table: one row per package, packages with an available update first.</summary>
+    public static Table Inventory(IReadOnlyList<SoftwareItem> items)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+
+        int updates = items.Count(item => item.UpdateAvailable);
+
+        var table = new Table()
+            .Border(TableBorder.Rounded)
+            .BorderColor(Color.Purple)
+            .Title(new TableTitle($"Programas instalados ({items.Count})", Styles.Accent))
+            .Caption(new TableTitle($"{updates} com actualização disponível", Styles.Subtle));
+
+        table.AddColumn(new TableColumn("Nome"));
+        table.AddColumn(new TableColumn("Id"));
+        table.AddColumn(new TableColumn("Instalado"));
+        table.AddColumn(new TableColumn("Disponível"));
+        table.AddColumn(new TableColumn("Estado"));
+
+        foreach (SoftwareItem item in Sort(items))
+        {
+            table.AddRow(
+                Cell(string.IsNullOrWhiteSpace(item.Name) ? Missing : item.Name),
+                Cell(item.Id),
+                Cell(VersionText(item.InstalledVersion)),
+                Cell(VersionText(item.AvailableVersion)),
+                Cell(StateText(item)));
+        }
+
+        return table;
+    }
+
+    /// <summary>Per-item outcome table: which package succeeded and which failed, with the reason.</summary>
+    public static Table Outcomes(IReadOnlyList<ItemOutcome> outcomes)
+    {
+        ArgumentNullException.ThrowIfNull(outcomes);
+
+        int succeeded = outcomes.Count(outcome => outcome.Succeeded);
+
+        var table = new Table()
+            .Border(TableBorder.Rounded)
+            .BorderColor(Color.Purple)
+            .Title(new TableTitle($"Resultado por pacote ({succeeded}/{outcomes.Count} com sucesso)", Styles.Accent));
+
+        table.AddColumn(new TableColumn("Pacote"));
+        table.AddColumn(new TableColumn("Resultado"));
+        table.AddColumn(new TableColumn("Detalhe"));
+
+        foreach (ItemOutcome outcome in outcomes)
+        {
+            table.AddRow(
+                Cell(outcome.Id),
+                new Text(
+                    outcome.Succeeded ? "OK" : "Falhou",
+                    outcome.Succeeded ? new Style(Color.Green) : new Style(Color.Red)),
+                Cell(string.IsNullOrWhiteSpace(outcome.Detail) ? Missing : outcome.Detail));
+        }
+
+        return table;
+    }
+
+    private static Text Cell(string value) => new(value);
+
+    private static IEnumerable<SoftwareItem> Sort(IEnumerable<SoftwareItem> items)
+        => items
+            .OrderByDescending(item => item.UpdateAvailable)
+            .ThenBy(item => string.IsNullOrWhiteSpace(item.Name) ? item.Id : item.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(item => item.Id, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Display text for a version: the raw value, a dash when absent, "Desconhecida" when unknown.</summary>
+    public static string VersionText(SoftwareVersion? version) => version switch
+    {
+        null => Missing,
+        { IsKnown: true } known => known.Raw,
+        _ => "Desconhecida",
+    };
+
+    private static string StateText(SoftwareItem item)
+    {
+        if (!item.IsInstalled)
+        {
+            return "Não instalado";
+        }
+
+        if (item.UpdateAvailable)
+        {
+            return "Actualização disponível";
+        }
+
+        return item.AvailableVersion is null ? "Por verificar" : "Actualizado";
+    }
+}

@@ -2,17 +2,18 @@ using Spectre.Console;
 
 namespace MotorDArranque.Tui;
 
+/// <summary>Shared Spectre styles for the TUI.</summary>
 public static class Styles
 {
-    public static Style Base { get; } = new Style
-    (
-        foreground: Color.Turquoise2,
-        background: Color.Violet
-    );
-    
-    public static Style BaseInverted { get; } = new Style
-    (
-        foreground: Color.Violet,
-        background: Color.Turquoise2
-    );
+    /// <summary>Highlight for the currently selected prompt item.</summary>
+    public static Style Highlight { get; } = new(background: Color.Violet, decoration: Decoration.Bold);
+
+    /// <summary>Accent used for titles and table captions.</summary>
+    public static Style Accent { get; } = new(foreground: Color.Turquoise2, decoration: Decoration.Bold);
+
+    /// <summary>Subtle style for secondary captions.</summary>
+    public static Style Subtle { get; } = new(foreground: Color.Grey);
+
+    /// <summary>Logo artwork colour.</summary>
+    public static Style Logo { get; } = new(foreground: Color.Purple);
 }
