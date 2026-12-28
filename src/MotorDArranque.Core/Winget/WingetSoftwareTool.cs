@@ -9,10 +9,11 @@ namespace MotorDArranque.Core.Winget;
 
 /// <summary>
 /// Headless software tool backed exclusively by the raw <c>winget</c> CLI (decision D0c).
-/// Implements <see cref="ISoftwareTool"/> and the general <see cref="ITool"/> surface. No console output,
-/// no Spectre markup, no third-party winget library: all progress goes through <see cref="IProgress{T}"/>.
+/// Implements <see cref="ISoftwareTool"/>, the catalog lookup capability <see cref="ISoftwareCatalog"/>
+/// (<c>winget search</c>) and the general <see cref="ITool"/> surface. No console output, no Spectre markup,
+/// no third-party winget library: all progress goes through <see cref="IProgress{T}"/>.
 /// </summary>
-public sealed class WingetSoftwareTool : ISoftwareTool
+public sealed class WingetSoftwareTool : ISoftwareTool, ISoftwareCatalog
 {
     /// <summary>Stable tool identifier advertised in <see cref="Descriptor"/>.</summary>
     public const string ToolId = "winget";
@@ -81,6 +82,73 @@ public sealed class WingetSoftwareTool : ISoftwareTool
             Items = items,
             CapturedAt = DateTimeOffset.UtcNow,
         });
+    }
+
+    /// <summary>
+    /// Searches the winget catalog with <c>winget search</c> and returns the parsed table rows.
+    /// </summary>
+    /// <remarks>
+    /// The query is passed as a single <c>ArgumentList</c> entry, so quoting is never hand-built. The run is
+    /// bounded by <see cref="WingetOptions.QueryTimeout"/> and honours cancellation. Exit code
+    /// <c>NoApplicationsFound</c> is mapped to a successful empty result: a search with zero matches is not a
+    /// failure. Output parsing lives in <see cref="WingetSearchParser"/>.
+    /// </remarks>
+    public async Task<OperationResult<IReadOnlyList<SoftwareSearchResult>>> SearchAsync(
+        string query,
+        string? source = null,
+        IProgress<ToolProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return OperationResult<IReadOnlyList<SoftwareSearchResult>>.Failure(
+                OperationErrorCode.InvalidRequest, "A search query is required.");
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        string trimmedQuery = query.Trim();
+        Report(progress, new ToolProgress { Message = $"Searching the catalog for '{trimmedQuery}'." });
+
+        var arguments = new List<string> { "search", trimmedQuery };
+        if (!string.IsNullOrWhiteSpace(source))
+        {
+            arguments.Add("--source");
+            arguments.Add(source.Trim());
+        }
+
+        if (_options.AcceptAgreements)
+        {
+            arguments.Add("--accept-source-agreements");
+        }
+
+        if (_options.DisableInteractivity)
+        {
+            arguments.Add("--disable-interactivity");
+        }
+
+        var run = await RunWingetAsync(arguments, _options.QueryTimeout, cancellationToken).ConfigureAwait(false);
+        if (!run.IsSuccess)
+        {
+            if (run.Error!.Code == OperationErrorCode.NotFound)
+            {
+                Report(progress, new ToolProgress { Message = "No matching packages found.", Completed = 0, Total = 0 });
+                return OperationResult<IReadOnlyList<SoftwareSearchResult>>.Success([]);
+            }
+
+            return OperationResult<IReadOnlyList<SoftwareSearchResult>>.Failure(run.Error!);
+        }
+
+        IReadOnlyList<SoftwareSearchResult> results = WingetSearchParser.Parse(run.Value!.StandardOutput);
+
+        Report(progress, new ToolProgress
+        {
+            Message = $"Catalog search completed: {results.Count} result(s).",
+            Completed = results.Count,
+            Total = results.Count,
+        });
+
+        return OperationResult<IReadOnlyList<SoftwareSearchResult>>.Success(results);
     }
 
     public Task<OperationResult<SoftwareOperationResult>> InstallAsync(

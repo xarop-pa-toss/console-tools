@@ -916,6 +916,165 @@ public class WingetSoftwareToolTests
         Assert.Empty(Directory.GetFileSystemEntries(temp.Path));
     }
 
+    // ---------------------------------------------------------------- catalog search
+
+    private const string SearchTable = """
+        Name                Id                      Version   Match        Source
+        --------------------------------------------------------------------------------
+        Git                 Git.Git                 2.48.0                 winget
+        GitHub CLI          GitHub.cli              2.63.2    Tag: github  winget
+        """;
+
+    [Fact]
+    public async Task Search_WithQueryAndSource_SendsExpectedArgumentsAndParsesResults()
+    {
+        var runner = FakeProcessRunner.FromResult(_ => WingetFake.Exit(0, SearchTable));
+        var tool = new WingetSoftwareTool(runner, new WingetOptions { QueryTimeout = TimeSpan.FromSeconds(42) });
+        var progress = new CollectingProgress<ToolProgress>();
+
+        var result = await tool.SearchAsync("Git", "winget", progress);
+
+        Assert.True(result.IsSuccess);
+        Assert.Null(result.Error);
+        Assert.Collection(
+            result.Value!,
+            first =>
+            {
+                Assert.Equal("Git.Git", first.Id);
+                Assert.Equal("Git", first.Name);
+                Assert.Equal("2.48.0", first.Version.Raw);
+                Assert.Equal("winget", first.Source);
+            },
+            second =>
+            {
+                Assert.Equal("GitHub.cli", second.Id);
+                Assert.Equal("2.63.2", second.Version.Raw);
+            });
+
+        ProcessRunRequest request = Assert.Single(runner.Requests);
+        Assert.Equal("winget", request.FileName);
+        Assert.Equal(
+            new[] { "search", "Git", "--source", "winget", "--accept-source-agreements", "--disable-interactivity" },
+            request.Arguments);
+        Assert.Equal(TimeSpan.FromSeconds(42), request.Timeout);
+
+        Assert.Contains(progress.Values, item => item.Message.Contains("Searching the catalog for 'Git'", StringComparison.Ordinal));
+        Assert.Equal(2, progress.Values.Max(item => item.Completed ?? 0));
+    }
+
+    [Fact]
+    public async Task Search_WithoutSource_OmitsSourceArgument()
+    {
+        var runner = FakeProcessRunner.FromResult(_ => WingetFake.Exit(0, SearchTable));
+        var tool = new WingetSoftwareTool(runner);
+
+        var result = await tool.SearchAsync("  Git  ");
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(
+            new[] { "search", "Git", "--accept-source-agreements", "--disable-interactivity" },
+            Assert.Single(runner.Requests).Arguments);
+    }
+
+    [Fact]
+    public async Task Search_RespectsAgreementAndInteractivityOptions()
+    {
+        var runner = FakeProcessRunner.FromResult(_ => WingetFake.Exit(0, SearchTable));
+        var options = new WingetOptions { AcceptAgreements = false, DisableInteractivity = false };
+        var tool = new WingetSoftwareTool(runner, options);
+
+        var result = await tool.SearchAsync("git");
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(new[] { "search", "git" }, Assert.Single(runner.Requests).Arguments);
+    }
+
+    [Fact]
+    public async Task Search_NoMatchesExitCode_ReturnsSuccessfulEmptyList()
+    {
+        var runner = FakeProcessRunner.FromResult(_ =>
+            WingetFake.Exit(-1978335212, stderr: "No package found matching input criteria."));
+        var tool = new WingetSoftwareTool(runner);
+
+        var result = await tool.SearchAsync("zzzzzz");
+
+        Assert.True(result.IsSuccess);
+        Assert.Null(result.Error);
+        Assert.Empty(result.Value!);
+        Assert.Single(runner.Requests);
+    }
+
+    [Fact]
+    public async Task Search_OtherNonZeroExit_MapsFailure()
+    {
+        var runner = FakeProcessRunner.FromResult(_ => WingetFake.Exit(-1978335207, stderr: "requires administrator"));
+        var tool = new WingetSoftwareTool(runner);
+
+        var result = await tool.SearchAsync("git");
+
+        Assert.False(result.IsSuccess);
+        Assert.Null(result.Value);
+        Assert.Equal(OperationErrorCode.PermissionDenied, result.Error!.Code);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task Search_BlankQuery_ReturnsInvalidRequestWithoutRunningProcess(string query)
+    {
+        var runner = FakeProcessRunner.FromResult(_ => throw new InvalidOperationException("Process must not run."));
+        var tool = new WingetSoftwareTool(runner);
+
+        var result = await tool.SearchAsync(query);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(OperationErrorCode.InvalidRequest, result.Error!.Code);
+        Assert.Empty(runner.Requests);
+    }
+
+    [Fact]
+    public async Task Search_PreCancelledToken_ThrowsWithoutRunningProcess()
+    {
+        var runner = FakeProcessRunner.FromResult(_ => throw new InvalidOperationException("Process must not run."));
+        var tool = new WingetSoftwareTool(runner);
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => tool.SearchAsync("git", cancellationToken: cts.Token));
+        Assert.Empty(runner.Requests);
+    }
+
+    [Fact]
+    public async Task Search_CancelledProcessOutcome_ThrowsOperationCanceled()
+    {
+        var runner = FakeProcessRunner.FromResult(_ => new ProcessRunResult { Started = true, Cancelled = true });
+        var tool = new WingetSoftwareTool(runner);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => tool.SearchAsync("git"));
+    }
+
+    [Fact]
+    public async Task Search_ProcessStartFailure_ReturnsToolUnavailable()
+    {
+        var runner = FakeProcessRunner.FromResult(_ => new ProcessRunResult { Started = false, StartFailureMessage = "nope" });
+        var tool = new WingetSoftwareTool(runner);
+
+        var result = await tool.SearchAsync("git");
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(OperationErrorCode.ToolUnavailable, result.Error!.Code);
+    }
+
+    [Fact]
+    public void Descriptor_ExposesCatalogCapability()
+    {
+        var tool = new WingetSoftwareTool(FakeProcessRunner.FromResult(_ => WingetFake.Exit(0)));
+
+        Assert.IsAssignableFrom<ISoftwareCatalog>(tool);
+        Assert.Equal("winget", tool.Descriptor.Id);
+    }
+
     // ---------------------------------------------------------------- general tool surface
 
     [Fact]

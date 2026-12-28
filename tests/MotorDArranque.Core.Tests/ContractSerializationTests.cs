@@ -131,6 +131,32 @@ public class ContractSerializationTests
     }
 
     [Fact]
+    public void SoftwareSearchResult_RoundTrips_WithVersionAndSource()
+    {
+        var result = new SoftwareSearchResult
+        {
+            Id = "Git.Git",
+            Name = "Git",
+            Version = SoftwareVersion.Parse("2.48.0"),
+            Source = "winget",
+        };
+
+        string json = JsonSerializer.Serialize(result);
+        SoftwareSearchResult? copy = JsonSerializer.Deserialize<SoftwareSearchResult>(json);
+
+        Assert.NotNull(copy);
+        Assert.Equal("Git.Git", copy!.Id);
+        Assert.Equal("Git", copy.Name);
+        Assert.Equal(SoftwareVersion.Parse("2.48.0"), copy.Version);
+        Assert.Equal("winget", copy.Source);
+
+        var withoutVersion = new SoftwareSearchResult { Id = "Store.App", Source = "msstore" };
+        SoftwareSearchResult? unknownCopy =
+            JsonSerializer.Deserialize<SoftwareSearchResult>(JsonSerializer.Serialize(withoutVersion));
+        Assert.False(unknownCopy!.Version.IsKnown);
+    }
+
+    [Fact]
     public void PackageManifest_RoundTrips_WithNullableVersionAndSource()
     {
         var manifest = new PackageManifest
