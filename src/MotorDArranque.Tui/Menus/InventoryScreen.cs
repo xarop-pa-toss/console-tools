@@ -187,7 +187,7 @@ public sealed class InventoryScreen(
                 "[grey]Esc volta à lista (a lista mantém-se, sem recarregar).[/]")
             .NotRequired()
             .PageSize(25)
-            .UseConverter(ChoiceLabel)
+            .UseConverter(ChoiceLabels.Installed)
             .HighlightStyle(Styles.Highlight)
             .AddChoices(items)
             .AddCancelResult(new List<SoftwareItem>());
@@ -237,19 +237,6 @@ public sealed class InventoryScreen(
     private static string Verb(SoftwareOperationKind kind) => kind == SoftwareOperationKind.Upgrade
         ? "actualizar"
         : "desinstalar";
-
-    private static string ChoiceLabel(SoftwareItem item)
-    {
-        string id = Markup.Escape(item.Id);
-        string installed = Markup.Escape(Tables.VersionText(item.InstalledVersion));
-
-        if (item is { UpdateAvailable: true, AvailableVersion: { } available })
-        {
-            return $"{id}  [yellow]{installed} → {Markup.Escape(available.Raw)}[/]";
-        }
-
-        return $"{id}  [grey]{installed}[/]";
-    }
 
     private static SoftwarePackageRequest ToRequest(SoftwareItem item) => new()
     {

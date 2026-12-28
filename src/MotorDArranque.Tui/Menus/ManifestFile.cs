@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using MotorDArranque.Core.Results;
 using MotorDArranque.Core.Software;
@@ -12,7 +14,8 @@ namespace MotorDArranque.Tui.Menus;
 /// Two input shapes are accepted: the app's own <see cref="PackageManifest"/> JSON (what export writes) and
 /// a raw <c>winget export</c> file, parsed by Core's <see cref="WingetExportParser"/>. The shapes are told
 /// apart by the winget export's <c>Sources</c> property, because deserialising a winget export straight into
-/// <see cref="PackageManifest"/> would silently succeed with zero packages.
+/// <see cref="PackageManifest"/> would silently succeed with zero packages. It also names the files written
+/// by the package builder (<see cref="FileNameFor"/>).
 /// </remarks>
 internal static class ManifestFile
 {
@@ -26,6 +29,38 @@ internal static class ManifestFile
     {
         ArgumentNullException.ThrowIfNull(manifest);
         return JsonSerializer.Serialize(manifest, SerializerOptions);
+    }
+
+    /// <summary>
+    /// Builds a safe file name for a package created with the builder:
+    /// <c>package-&lt;name&gt;-&lt;timestamp&gt;.json</c>. The name is lower-cased and reduced to letters,
+    /// digits, hyphens and underscores; any other character (space, punctuation, separators, dots) becomes a
+    /// single hyphen. A name with no usable characters falls back to <c>pacote</c>.
+    /// </summary>
+    public static string FileNameFor(string? name, DateTime timestamp)
+    {
+        var builder = new StringBuilder();
+
+        foreach (char c in (name ?? string.Empty).Trim())
+        {
+            if (char.IsLetterOrDigit(c) || c is '-' or '_')
+            {
+                builder.Append(char.ToLowerInvariant(c));
+            }
+            else if (builder.Length > 0 && builder[^1] != '-')
+            {
+                builder.Append('-');
+            }
+        }
+
+        string slug = builder.ToString().Trim('-');
+        if (slug.Length == 0)
+        {
+            slug = "pacote";
+        }
+
+        string stamp = timestamp.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+        return $"package-{slug}-{stamp}.json";
     }
 
     /// <summary>Parses manifest JSON; accepts the app manifest shape and the winget export shape.</summary>

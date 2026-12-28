@@ -9,15 +9,20 @@ using Spectre.Console;
 namespace MotorDArranque.Tui.Menus;
 
 /// <summary>
-/// "Pacotes de Programas": export the installed software as a manifest file and import a manifest back
-/// through Core's <see cref="ISoftwareTool.ExportManifestAsync"/> / <see cref="ISoftwareTool.ImportManifestAsync"/>.
+/// "Pacotes de Programas": export the installed software as a manifest file, import a manifest back through
+/// Core's <see cref="ISoftwareTool.ExportManifestAsync"/> / <see cref="ISoftwareTool.ImportManifestAsync"/>,
+/// and create a manifest by pick-and-choose via <see cref="PackageBuilderScreen"/>.
 /// </summary>
-public sealed class PackagesScreen(ISoftwareTool softwareTool, ILogger<PackagesScreen> logger)
+public sealed class PackagesScreen(
+    ISoftwareTool softwareTool,
+    PackageBuilderScreen packageBuilderScreen,
+    ILogger<PackagesScreen> logger)
 {
     private enum PackagesAction
     {
         Export,
         Import,
+        Create,
         Back,
     }
 
@@ -26,9 +31,9 @@ public sealed class PackagesScreen(ISoftwareTool softwareTool, ILogger<PackagesS
     {
         PackagesAction action = AnsiConsole.Prompt(
             new SelectionPrompt<PackagesAction>()
-                .Title("[bold]Pacotes de Programas[/]")
+                .Title("[bold]Pacotes de Programas[/]\n[grey]Use ↑/↓ para escolher e Enter para confirmar.[/]")
                 .PageSize(10)
-                .AddChoices(PackagesAction.Export, PackagesAction.Import, PackagesAction.Back)
+                .AddChoices(PackagesAction.Export, PackagesAction.Import, PackagesAction.Create, PackagesAction.Back)
                 .UseConverter(ActionLabel)
                 .HighlightStyle(Styles.Highlight));
 
@@ -36,6 +41,7 @@ public sealed class PackagesScreen(ISoftwareTool softwareTool, ILogger<PackagesS
         {
             PackagesAction.Export => await ExportAsync(cancellationToken),
             PackagesAction.Import => await ImportAsync(cancellationToken),
+            PackagesAction.Create => await packageBuilderScreen.RunAsync(cancellationToken),
             _ => UiResult.Nothing(),
         };
     }
@@ -124,6 +130,7 @@ public sealed class PackagesScreen(ISoftwareTool softwareTool, ILogger<PackagesS
     {
         PackagesAction.Export => "Exportar manifesto dos pacotes instalados",
         PackagesAction.Import => "Importar manifesto (instalar pacotes)",
+        PackagesAction.Create => "Criar pacote (escolher programas instalados ou do catálogo)",
         _ => "Voltar",
     };
 }

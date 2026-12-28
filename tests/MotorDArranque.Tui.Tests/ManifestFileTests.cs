@@ -70,6 +70,52 @@ public class ManifestFileTests
         Assert.Null(manifest.Packages[1].Version);
     }
 
+    [Fact]
+    public void FileNameFor_BuildsALowerCaseSlugWithTimestamp()
+    {
+        string fileName = ManifestFile.FileNameFor("Pacote Base (Escritório)", new DateTime(2026, 12, 28, 14, 30, 5));
+
+        Assert.Equal("package-pacote-base-escritório-20261228-143005.json", fileName);
+    }
+
+    [Fact]
+    public void FileNameFor_ReplacesPathCharactersAndDots()
+    {
+        string fileName = ManifestFile.FileNameFor("..\\evil/name:1", new DateTime(2026, 1, 2, 3, 4, 5));
+
+        Assert.Equal("package-evil-name-1-20260102-030405.json", fileName);
+        Assert.Equal(fileName, Path.GetFileName(fileName));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("...")]
+    public void FileNameFor_FallsBackToTheDefaultSlug(string? name)
+    {
+        string fileName = ManifestFile.FileNameFor(name, new DateTime(2026, 12, 28, 14, 30, 0));
+
+        Assert.Equal("package-pacote-20261228-143000.json", fileName);
+    }
+
+    [Fact]
+    public void SerializeThenParse_RoundTripsAManifestBuiltFromPicks()
+    {
+        var builder = new PackageBuilder();
+        builder.AddInstalled([new SoftwareItem { Id = "Git.Git", InstalledVersion = SoftwareVersion.Parse("2.47.1"), Source = "winget" }]);
+        builder.AddSearchResults([new SoftwareSearchResult { Id = "Store.App", Source = "msstore" }]);
+
+        OperationResult<PackageManifest> parsed = ManifestFile.Parse(ManifestFile.Serialize(builder.ToManifest("pick")));
+
+        Assert.True(parsed.IsSuccess);
+        Assert.Equal("pick", parsed.Value!.Name);
+        Assert.Equal(2, parsed.Value.Packages.Count);
+        Assert.Equal("2.47.1", parsed.Value.Packages[0].Version!.Raw);
+        Assert.Null(parsed.Value.Packages[1].Version);
+        Assert.Equal("msstore", parsed.Value.Packages[1].Source);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]

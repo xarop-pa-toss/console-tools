@@ -138,6 +138,26 @@ public class TablesTests
     }
 
     [Fact]
+    public void PackageDraft_RendersThePickedPackagesWithVersionAndSource()
+    {
+        var packages = new[]
+        {
+            new PackageRequirement { Id = "Git.Git", Version = SoftwareVersion.Parse("2.47.1"), Source = "winget" },
+            new PackageRequirement { Id = "Store.App", Version = null, Source = "msstore" },
+        };
+        TestConsole console = CreateConsole();
+
+        console.Write(Tables.PackageDraft(packages));
+
+        string output = console.Output;
+        Assert.Contains("Pacote em construção (2)", output);
+        Assert.Contains("Git.Git", output);
+        Assert.Contains("2.47.1", output);
+        Assert.Contains("msstore", output);
+        Assert.Contains("—", output);
+    }
+
+    [Fact]
     public void Timestamp_FormatsTheLocalTimeOfTheSnapshot()
     {
         TimeZoneInfo zone = TimeZoneInfo.Local;

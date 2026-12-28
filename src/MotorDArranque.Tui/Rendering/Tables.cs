@@ -62,6 +62,31 @@ public static class Tables
         return table;
     }
 
+    /// <summary>Draft package table: the packages picked so far by the package builder.</summary>
+    public static Table PackageDraft(IReadOnlyList<PackageRequirement> packages)
+    {
+        ArgumentNullException.ThrowIfNull(packages);
+
+        var table = new Table()
+            .Border(TableBorder.Rounded)
+            .BorderColor(Color.Purple)
+            .Title(new TableTitle($"Pacote em construção ({packages.Count})", Styles.Accent));
+
+        table.AddColumn(new TableColumn("Id"));
+        table.AddColumn(new TableColumn("Versão"));
+        table.AddColumn(new TableColumn("Origem"));
+
+        foreach (PackageRequirement package in packages)
+        {
+            table.AddRow(
+                Cell(package.Id),
+                Cell(VersionText(package.Version)),
+                Cell(string.IsNullOrWhiteSpace(package.Source) ? Missing : package.Source));
+        }
+
+        return table;
+    }
+
     /// <summary>Per-item outcome table: which package succeeded and which failed, with the reason.</summary>
     public static Table Outcomes(IReadOnlyList<ItemOutcome> outcomes)
     {

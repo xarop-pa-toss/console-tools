@@ -25,6 +25,7 @@ services.AddLogging(builder =>
 services.AddSingleton<IProcessRunner, ProcessRunner>();
 services.AddSingleton<WingetSoftwareTool>();
 services.AddSingleton<ISoftwareTool>(serviceProvider => serviceProvider.GetRequiredService<WingetSoftwareTool>());
+services.AddSingleton<ISoftwareCatalog>(serviceProvider => serviceProvider.GetRequiredService<WingetSoftwareTool>());
 
 services.AddSingleton<MenuHandler>();
 services.AddSingleton<WingetStartupChecks>();
@@ -34,6 +35,7 @@ services.AddSingleton<InventoryLoader>();
 services.AddSingleton<PackageOperations>();
 services.AddSingleton<InventoryScreen>();
 services.AddSingleton<InstallScreen>();
+services.AddSingleton<PackageBuilderScreen>();
 services.AddSingleton<PackagesScreen>();
 services.AddSingleton<AboutScreen>();
 services.AddSingleton<MainMenu>();
