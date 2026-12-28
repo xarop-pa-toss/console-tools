@@ -1,13 +1,17 @@
-using System;
-using System.Collections.Generic;
-using System.Text;
+namespace MotorDArranque.Tui;
 
-namespace MotorDArranque.Tui
+/// <summary>
+/// Filesystem locations the TUI writes to. Presentation-layer concern only: Core defines no paths.
+/// Everything lives under the user's temp folder so the app needs no install step.
+/// </summary>
+internal static class AppPaths
 {
-    internal static class AppPaths
-    {
-        public static readonly string AppDirInUserTemp = Path.Combine(Path.GetTempPath(), "MotorDArranque");
-        public static readonly string LogPath = Path.Combine(Path.GetTempPath(), "MotorDArranque");
-        public static readonly string InstallRoot = String.Empty;
-    }
+    /// <summary>Root folder for TUI runtime state under the user's temp directory.</summary>
+    public static readonly string AppDirectory = Path.Combine(Path.GetTempPath(), "MotorDArranque");
+
+    /// <summary>Directory holding the daily file-only logs written by <see cref="Logging.FileLoggerProvider"/>.</summary>
+    public static readonly string LogDirectory = Path.Combine(AppDirectory, "logs");
+
+    /// <summary>Directory holding the package manifests exported from and imported into the app.</summary>
+    public static readonly string ManifestsDirectory = Path.Combine(AppDirectory, "manifests");
 }

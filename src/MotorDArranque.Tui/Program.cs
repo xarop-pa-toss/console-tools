@@ -1,8 +1,8 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Console;
 using MotorDArranque.Tui.Modulos;
 using MotorDArranque.Tui;
+using MotorDArranque.Tui.Logging;
 using Spectre.Console;
 using WGetNET;
 using MotorDArranque.Tui.Utils;
@@ -11,10 +11,12 @@ using MotorDArranque.Tui.Utils;
 // DI SETUP
 var services = new ServiceCollection();
 
+// Logs go to a file only: the terminal belongs to Spectre (D0b).
 services.AddLogging(s =>
 {
-    s.AddSimpleConsole();
+    s.ClearProviders();
     s.SetMinimumLevel(LogLevel.Information);
+    s.AddProvider(new FileLoggerProvider(AppPaths.LogDirectory));
 });
 services.AddSingleton<WinGet>();
 services.AddSingleton<WinGetPackageManager>();
@@ -31,7 +33,7 @@ var checks = provider.GetRequiredService<WingetStartup>();
 checks.RunStartupVerif();
 
 // CRIA PASTAS
-Directory.CreateDirectory(AppPaths.AppDirInUserTemp);
+Directory.CreateDirectory(AppPaths.AppDirectory);
 
 //Menu loop
 // ├─ try

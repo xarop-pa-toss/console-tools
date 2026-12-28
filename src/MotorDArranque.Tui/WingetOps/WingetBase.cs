@@ -7,7 +7,7 @@ namespace MotorDArranque.Tui.WingetOps
 {
     internal static class WingetBase
     {
-        static string jsonFullPath = Path.Combine(AppPaths.AppDirInUserTemp, "winget_instalados.json");
+        static string jsonFullPath = Path.Combine(AppPaths.AppDirectory, "winget_instalados.json");
 
         public static async Task<List<ProgramInfo>> GetListaProgramasAsync()
         {
