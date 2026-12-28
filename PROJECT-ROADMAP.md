@@ -111,6 +111,20 @@ not reuse.
   subset. The agent advertises its available tools/capabilities and the controller
   adapts its interface to what each client actually has.
 
+- **D7 — Agent local companion GUI.** *(operator, 2026-12-28)* The agent ships a
+  small local desktop application so the operator can interact with winget
+  graphically when connected to a customer's machine where the agent is installed.
+  It is another front-end over Core / the agent's local link — it must not
+  reimplement winget or duplicate domain logic. It sits alongside the service (D2):
+  the headless service owns jobs/state; the companion renders them and submits
+  operations. **Framework ratified: WinForms** on `net10.0-windows` *(operator,
+  2026-12-28)*; tray via `NotifyIcon`, single-exe friendly. **Styling target:
+  Veeam Agent for Windows-style layout** — clean chrome, left/side navigation,
+  card/panel sections, status areas — using the **project colours**
+  (`Styles.Base`: Turquoise2 on Violet, etc.), not Veeam's palette. Still to
+  decide when the service exists: how the companion reaches it (e.g. local named
+  pipe with Windows auth).
+
 ## Open decisions (operator must choose before the dependent phase)
 
 - **D2 — Agent form.** Proposed: **Windows service (headless, job queue, local
@@ -185,6 +199,19 @@ not reuse.
 - **Exit:** list + install + upgrade + uninstall work locally through Core with
   zero rendering corruption; Core has no presentation dependency; Core unit-tested.
 
+### Phase 1.5 — Local wrapper UX follow-ups *(operator feedback, 2026-12-28)*
+- Inventory entry grouped/unfolded into: **Load full list (with updates)** and
+  **Load last list** (only shown when a cached full snapshot exists); divider lines
+  between menu groups; a **default-on toggle** to list only WinGet + Microsoft Store
+  packages instead of all apps on the machine.
+- Operation prompts (Actualizar / Desinstalar) expose a visible way back to the
+  list and to the main menu (hint and/or selectable "Voltar").
+- "Pacotes de Programas" builder: create a package by pick-and-choosing installed
+  programs *and* by searching the winget catalog (Core gains raw `winget search`
+  capability + parsing, tested).
+- **Exit:** all three work in the TUI; build/tests green; Core additions tested;
+  Core still UI-free.
+
 ### Phase 2 — Agent runtime
 - Service host (or chosen D2 form), local job queue, inventory snapshot, result
   persistence, job state machine.
@@ -193,6 +220,16 @@ not reuse.
 - Heartbeat / presence signal.
 - **Exit:** agent installs + starts as a service, executes a queued job, reports
   inventory; survives restart.
+
+### Phase 2b — Agent local companion GUI
+- Small Windows desktop app (WinForms recommended — D7) as another front-end over
+  the agent/Core contract: inventory table, install/upgrade/uninstall, per-item
+  results, agent/tool status; optional tray icon via `NotifyIcon`.
+- Talks to the local agent service over an authenticated local link (decided with
+  D7/D3); never spawns winget directly or duplicates domain logic.
+- **Exit:** on a client machine, the companion lists software and runs
+  install/upgrade/uninstall through the running agent service, with the same
+  results the controller would see.
 
 ### Phase 3 — Controller ↔ agent transport + Windows auth
 - Implement chosen D3 transport; authorize allowlist; controller "clients" view
