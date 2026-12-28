@@ -1,5 +1,7 @@
 using Microsoft.Extensions.Logging;
+using MotorDArranque.Core.Software;
 using MotorDArranque.Tui.Presentation;
+using MotorDArranque.Tui.Rendering;
 using MotorDArranque.Tui.Utils;
 using Spectre.Console;
 
@@ -9,10 +11,19 @@ namespace MotorDArranque.Tui.Menus;
 /// The main menu loop.
 /// </summary>
 /// <remarks>
+/// <para>
 /// Each iteration clears the screen, shows the menu, runs exactly one flow and hands that flow's single
 /// <see cref="UiResult"/> to <see cref="MenuHandler"/>. Screens never call each other (no mutual recursion)
-/// and never render their own outcome, so each result is handled exactly once. The menu choices are an
-/// enum with an explicit label map, so a choice can no longer fall through to a dead branch.
+/// and never render their own outcome, so each result is handled exactly once.
+/// </para>
+/// <para>
+/// The menu entries are grouped: the inventory entry is unfolded into its full load, its cached "last list"
+/// (only offered when <see cref="InventoryCache"/> has a usable snapshot) and the default-on source filter
+/// toggle. Spectre 0.57's <see cref="SelectionPrompt{T}"/> has no non-selectable separator rows, but
+/// <see cref="SelectionPromptExtensions.AddChoiceGroup{T}"/> adds an unselectable group header (skipped by
+/// navigation in <see cref="SelectionMode.Leaf"/>) — rendering that header as a horizontal rule gives the
+/// divider lines between groups without a selectable dead row.
+/// </para>
 /// </remarks>
 public sealed class MainMenu(
     MenuHandler menuHandler,
@@ -20,11 +31,20 @@ public sealed class MainMenu(
     InstallScreen installScreen,
     PackagesScreen packagesScreen,
     AboutScreen aboutScreen,
+    InventoryCache inventoryCache,
+    InventoryViewOptions viewOptions,
     ILogger<MainMenu> logger)
 {
     private enum MenuChoice
     {
-        Inventory,
+        // Group headers: unselectable in the prompt, rendered as the divider line above their entries.
+        InventoryGroup,
+        ProgramsGroup,
+        SystemGroup,
+
+        LoadFull,
+        LoadCached,
+        ToggleSourceFilter,
         Install,
         Packages,
         About,
@@ -41,14 +61,17 @@ public sealed class MainMenu(
             AnsiConsole.Clear();
             ConsoleUtils.PrintLogo();
 
-            MenuChoice choice = AnsiConsole.Prompt(
-                new SelectionPrompt<MenuChoice>()
-                    .Title("[bold]Operações[/]")
-                    .PageSize(10)
-                    .WrapAround()
-                    .AddChoices(Enum.GetValues<MenuChoice>())
-                    .UseConverter(Label)
-                    .HighlightStyle(Styles.Highlight));
+            MenuChoice choice = PromptChoice();
+            while (choice == MenuChoice.ToggleSourceFilter)
+            {
+                // The toggle flips and the same prompt is re-shown (no screen clear, so the operator sees
+                // the label change); nothing is loaded or cached by the toggle itself.
+                viewOptions.OnlyWingetAndStore = !viewOptions.OnlyWingetAndStore;
+                logger.LogInformation(
+                    "Main menu: source filter {State}.",
+                    viewOptions.OnlyWingetAndStore ? "enabled" : "disabled");
+                choice = PromptChoice();
+            }
 
             if (choice == MenuChoice.Exit)
             {
@@ -78,21 +101,63 @@ public sealed class MainMenu(
         }
     }
 
+    private MenuChoice PromptChoice()
+    {
+        var prompt = new SelectionPrompt<MenuChoice>()
+            .Title("[bold]Operações[/]\n[grey]Use ↑/↓ para escolher e Enter para confirmar.[/]")
+            .PageSize(14)
+            .WrapAround()
+            .UseConverter(Label)
+            .HighlightStyle(Styles.Highlight);
+
+        var inventoryChoices = new List<MenuChoice> { MenuChoice.LoadFull };
+        if (inventoryCache.GetState() is not null)
+        {
+            inventoryChoices.Add(MenuChoice.LoadCached);
+        }
+
+        inventoryChoices.Add(MenuChoice.ToggleSourceFilter);
+
+        prompt.AddChoiceGroup(MenuChoice.InventoryGroup, inventoryChoices);
+        prompt.AddChoiceGroup(MenuChoice.ProgramsGroup, new[] { MenuChoice.Install, MenuChoice.Packages });
+        prompt.AddChoiceGroup(MenuChoice.SystemGroup, new[] { MenuChoice.About, MenuChoice.Exit });
+
+        return AnsiConsole.Prompt(prompt);
+    }
+
     private Task<UiResult> RunChoiceAsync(MenuChoice choice, CancellationToken cancellationToken) => choice switch
     {
-        MenuChoice.Inventory => inventoryScreen.RunAsync(cancellationToken),
+        MenuChoice.LoadFull => inventoryScreen.RunAsync(InventoryLoadSource.Full, cancellationToken),
+        MenuChoice.LoadCached => inventoryScreen.RunAsync(InventoryLoadSource.Cache, cancellationToken),
         MenuChoice.Install => installScreen.RunAsync(cancellationToken),
         MenuChoice.Packages => packagesScreen.RunAsync(cancellationToken),
         MenuChoice.About => aboutScreen.RunAsync(cancellationToken),
         _ => Task.FromResult(UiResult.Nothing()),
     };
 
-    private static string Label(MenuChoice choice) => choice switch
+    private string Label(MenuChoice choice) => choice switch
     {
-        MenuChoice.Inventory => "Lista de programas instalados",
+        MenuChoice.InventoryGroup => Divider("Lista de programas instalados"),
+        MenuChoice.ProgramsGroup => Divider("Programas"),
+        MenuChoice.SystemGroup => Divider("Aplicação"),
+        MenuChoice.LoadFull => "Carregar lista completa (com actualizações)",
+        MenuChoice.LoadCached => $"Carregar última lista ({CachedLabel()})",
+        MenuChoice.ToggleSourceFilter => viewOptions.OnlyWingetAndStore
+            ? "Filtro: só WinGet + Loja Microsoft [green](activado)[/]"
+            : "Filtro: só WinGet + Loja Microsoft [grey](desactivado)[/]",
         MenuChoice.Install => "Instalar programa",
         MenuChoice.Packages => "Pacotes de Programas",
         MenuChoice.About => "Sobre",
         _ => "Sair",
     };
+
+    private string CachedLabel()
+    {
+        SoftwareState? cached = inventoryCache.GetState();
+        return cached is null
+            ? "sem lista guardada"
+            : $"obtida em {Tables.Timestamp(cached.CapturedAt)}";
+    }
+
+    private static string Divider(string title) => $"[grey]── {Markup.Escape(title)} ──[/]";
 }

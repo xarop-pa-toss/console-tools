@@ -125,6 +125,28 @@ public class TablesTests
     }
 
     [Fact]
+    public void Inventory_WithCaptionNote_ShowsTheNoteNextToTheUpdateCount()
+    {
+        var items = new[] { Item("Git.Git", "Git", installed: "2.47.1", available: "2.48.0") };
+        TestConsole console = CreateConsole();
+
+        console.Write(Tables.Inventory(items, "filtro: só WinGet + Loja Microsoft"));
+
+        string output = console.Output;
+        Assert.Contains("1 com actualização disponível", output);
+        Assert.Contains("filtro: só WinGet + Loja Microsoft", output);
+    }
+
+    [Fact]
+    public void Timestamp_FormatsTheLocalTimeOfTheSnapshot()
+    {
+        TimeZoneInfo zone = TimeZoneInfo.Local;
+        var instant = new DateTimeOffset(2026, 12, 28, 14, 30, 0, zone.GetUtcOffset(new DateTime(2026, 12, 28)));
+
+        Assert.Equal("28-12-2026 14:30", Tables.Timestamp(instant));
+    }
+
+    [Fact]
     public void Outcomes_RendersSuccessAndFailureWithDetail()
     {
         var outcomes = new[]

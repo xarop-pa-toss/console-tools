@@ -14,4 +14,10 @@ internal static class AppPaths
 
     /// <summary>Directory holding the package manifests exported from and imported into the app.</summary>
     public static readonly string ManifestsDirectory = Path.Combine(AppDirectory, "manifests");
+
+    /// <summary>
+    /// Cache file holding the last full inventory snapshot (written after a successful full load, read by
+    /// "Carregar última lista" without running winget). See <c>Menus.InventoryCache</c>.
+    /// </summary>
+    public static readonly string InventoryCacheFile = Path.Combine(AppDirectory, "inventory-cache.json");
 }

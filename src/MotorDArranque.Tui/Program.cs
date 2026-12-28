@@ -28,6 +28,9 @@ services.AddSingleton<ISoftwareTool>(serviceProvider => serviceProvider.GetRequi
 
 services.AddSingleton<MenuHandler>();
 services.AddSingleton<WingetStartupChecks>();
+services.AddSingleton(sp => new InventoryCache(AppPaths.InventoryCacheFile, sp.GetRequiredService<ILogger<InventoryCache>>()));
+services.AddSingleton<InventoryViewOptions>();
+services.AddSingleton<InventoryLoader>();
 services.AddSingleton<PackageOperations>();
 services.AddSingleton<InventoryScreen>();
 services.AddSingleton<InstallScreen>();

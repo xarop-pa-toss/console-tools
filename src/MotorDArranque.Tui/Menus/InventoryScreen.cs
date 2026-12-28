@@ -9,6 +9,19 @@ using Spectre.Console;
 
 namespace MotorDArranque.Tui.Menus;
 
+/// <summary>Where the inventory screen takes its snapshot from.</summary>
+public enum InventoryLoadSource
+{
+    /// <summary>Run a full winget inventory (export + available versions) and cache the resulting snapshot.</summary>
+    Full,
+
+    /// <summary>
+    /// Show the last cached full snapshot — no winget run. Offered by the menu only when a cache exists, and
+    /// still reported cleanly if the cache disappeared in between.
+    /// </summary>
+    Cache,
+}
+
 /// <summary>
 /// Local inventory flow: load the inventory through Core (progress rendered here, never in Core), show it
 /// as a Spectre table, then let the operator upgrade or uninstall a selection.
@@ -16,13 +29,19 @@ namespace MotorDArranque.Tui.Menus;
 /// <remarks>
 /// Everything happens inside this one flow — there is no recursion back into the inventory from an
 /// operations menu, which is what the old <c>ListagemProgramas</c>/<c>ProgOpsMenu</c> pair did. The flow
-/// returns a single <see cref="UiResult"/>; the main menu renders it once.
+/// returns a single <see cref="UiResult"/>; the main menu renders it once. A full load stores the snapshot
+/// in <see cref="InventoryCache"/>; the "only WinGet + Microsoft Store" view (<see cref="InventoryFilter"/>)
+/// is applied here, at presentation time, so toggling it or re-opening the cached list never reloads.
 /// </remarks>
 public sealed class InventoryScreen(
-    ISoftwareTool softwareTool,
+    InventoryLoader loader,
+    InventoryCache cache,
+    InventoryViewOptions viewOptions,
     PackageOperations packageOperations,
     ILogger<InventoryScreen> logger)
 {
+    private const string FilterNote = "filtro: só WinGet + Loja Microsoft";
+
     private enum InventoryAction
     {
         Upgrade,
@@ -30,29 +49,61 @@ public sealed class InventoryScreen(
         Back,
     }
 
-    /// <summary>Runs the inventory flow.</summary>
-    public async Task<UiResult> RunAsync(CancellationToken cancellationToken = default)
+    /// <summary>Runs the inventory flow, loading the snapshot from <paramref name="source"/>.</summary>
+    public async Task<UiResult> RunAsync(
+        InventoryLoadSource source = InventoryLoadSource.Full,
+        CancellationToken cancellationToken = default)
     {
-        OperationResult<SoftwareState> inventory = await LoadAsync(cancellationToken);
+        OperationResult<SoftwareState> inventory = source == InventoryLoadSource.Cache
+            ? LoadCached()
+            : await LoadFullAsync(cancellationToken);
+
         SoftwareState? state = inventory.Value;
         if (!inventory.IsSuccess || state is null)
         {
             return UiResult.Failure(ErrorText.Describe(inventory.Error, "Não foi possível obter a lista de programas."));
         }
 
-        IReadOnlyList<SoftwareItem> items = state.Items;
+        int total = state.Items.Count;
+        bool filterActive = viewOptions.OnlyWingetAndStore;
+        IReadOnlyList<SoftwareItem> items = InventoryFilter.Apply(state.Items, filterActive);
+        int hidden = total - items.Count;
+
         logger.LogInformation(
-            "Inventory: {Count} package(s), {Updates} with an update available.",
+            "Inventory: {Shown} of {Total} package(s) shown ({Updates} with an update available, source filter {Filter}, snapshot {CapturedAt:o}).",
             items.Count,
-            items.Count(item => item.UpdateAvailable));
+            total,
+            items.Count(item => item.UpdateAvailable),
+            filterActive ? "on" : "off",
+            state.CapturedAt);
 
         if (items.Count == 0)
         {
-            return UiResult.Ok("Não foram encontrados programas instalados pelo WinGet.");
+            if (total == 0)
+            {
+                string origin = source == InventoryLoadSource.Cache
+                    ? $"A última lista (obtida em {Tables.Timestamp(state.CapturedAt)}) não tem"
+                    : "Não foram encontrados";
+                return UiResult.Ok($"{origin} programas instalados pelo WinGet.");
+            }
+
+            // The list itself is not empty — the active source filter hides every item.
+            return UiResult.Ok(
+                $"O filtro 'só WinGet + Loja Microsoft' está activo e oculta os {total} pacote(s) desta lista. " +
+                "Desactive o filtro no menu principal para os ver.");
         }
 
         AnsiConsole.WriteLine();
-        AnsiConsole.Write(Tables.Inventory(items));
+        AnsiConsole.Write(Tables.Inventory(items, filterActive ? FilterNote : null));
+        AnsiConsole.WriteLine();
+        if (filterActive)
+        {
+            AnsiConsole.MarkupLine(
+                $"[grey]Filtro activo: só WinGet + Loja Microsoft — {hidden} de {total} pacote(s) oculto(s). " +
+                "Altere o filtro no menu principal.[/]");
+        }
+
+        AnsiConsole.MarkupLine($"[grey]Lista obtida em {Markup.Escape(Tables.Timestamp(state.CapturedAt))}.[/]");
         AnsiConsole.WriteLine();
 
         InventoryAction action = AnsiConsole.Prompt(
@@ -97,53 +148,30 @@ public sealed class InventoryScreen(
         return PackageOperations.Summarize(kind, outcomes);
     }
 
-    private async Task<OperationResult<SoftwareState>> LoadAsync(CancellationToken cancellationToken)
+    private async Task<OperationResult<SoftwareState>> LoadFullAsync(CancellationToken cancellationToken)
     {
-        OperationResult<SoftwareState>? result = null;
+        OperationResult<SoftwareState> loaded = await loader.LoadFullAsync(cancellationToken);
+        if (loaded.IsSuccess && loaded.Value is not null)
+        {
+            cache.Save(loaded.Value);
+            logger.LogInformation("Inventory: full snapshot ({Count} package(s)) cached.", loaded.Value.Items.Count);
+        }
 
-        await AnsiConsole.Progress()
-            .AutoClear(false)
-            .Columns(new TaskDescriptionColumn(), new ProgressBarColumn(), new PercentageColumn(), new SpinnerColumn())
-            .StartAsync(async context =>
-            {
-                ProgressTask task = context.AddTask(
-                    "A obter a lista de programas instalados...",
-                    autoStart: true,
-                    maxValue: 1);
-                task.IsIndeterminate = true;
-
-                var progress = new InlineProgress<ToolProgress>(report => ApplyProgress(task, report));
-                result = await softwareTool.GetInventoryAsync(
-                    new SoftwareInventoryOptions { ResolveAvailableVersions = true },
-                    progress,
-                    cancellationToken);
-
-                task.StopTask();
-            });
-
-        return result ?? OperationResult<SoftwareState>.Failure(
-            OperationErrorCode.Unknown,
-            "The inventory request did not produce a result.");
+        return loaded;
     }
 
-    private void ApplyProgress(ProgressTask task, ToolProgress report)
+    private OperationResult<SoftwareState> LoadCached()
     {
-        // Core's progress message is tool-oriented English; log it and render our own label + counts.
-        // Core never writes to the console — rendering it is this method's job (D0a/D0b).
-        logger.LogDebug(
-            "Inventory progress: {Message} (package={PackageId} {Completed}/{Total})",
-            report.Message,
-            report.PackageId,
-            report.Completed,
-            report.Total);
-
-        if (report.Total is > 0)
+        SoftwareState? cached = cache.GetState();
+        if (cached is null)
         {
-            task.IsIndeterminate = false;
-            task.MaxValue = report.Total.Value;
-            task.Value = report.Completed ?? task.Value;
-            task.Description = $"A verificar actualizações... ({report.Completed ?? 0}/{report.Total.Value})";
+            logger.LogInformation("Inventory: 'last list' requested but no usable cache exists.");
+            return OperationResult<SoftwareState>.Failure(
+                OperationErrorCode.NotFound,
+                "Não existe nenhuma lista guardada. Use 'Carregar lista completa (com actualizações)' primeiro.");
         }
+
+        return OperationResult<SoftwareState>.Success(cached);
     }
 
     private static string ActionLabel(InventoryAction action) => action switch

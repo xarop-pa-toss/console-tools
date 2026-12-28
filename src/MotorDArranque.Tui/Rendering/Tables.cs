@@ -1,3 +1,4 @@
+using System.Globalization;
 using MotorDArranque.Core.Software;
 using MotorDArranque.Tui.Presentation;
 using Spectre.Console;
@@ -17,18 +18,30 @@ public static class Tables
 {
     private const string Missing = "—";
 
-    /// <summary>Inventory table: one row per package, packages with an available update first.</summary>
-    public static Table Inventory(IReadOnlyList<SoftwareItem> items)
+    /// <summary>
+    /// Inventory table: one row per package, packages with an available update first.
+    /// </summary>
+    /// <param name="items">Packages to show (already filtered by the caller when a filter is active).</param>
+    /// <param name="captionNote">
+    /// Optional plain-text note appended to the caption (for example the active source filter); <c>null</c>
+    /// keeps the caption as just the update count.
+    /// </param>
+    public static Table Inventory(IReadOnlyList<SoftwareItem> items, string? captionNote = null)
     {
         ArgumentNullException.ThrowIfNull(items);
 
         int updates = items.Count(item => item.UpdateAvailable);
+        string caption = $"{updates} com actualização disponível";
+        if (!string.IsNullOrWhiteSpace(captionNote))
+        {
+            caption += $" · {captionNote}";
+        }
 
         var table = new Table()
             .Border(TableBorder.Rounded)
             .BorderColor(Color.Purple)
             .Title(new TableTitle($"Programas instalados ({items.Count})", Styles.Accent))
-            .Caption(new TableTitle($"{updates} com actualização disponível", Styles.Subtle));
+            .Caption(new TableTitle(caption, Styles.Subtle));
 
         table.AddColumn(new TableColumn("Nome"));
         table.AddColumn(new TableColumn("Id"));
@@ -86,13 +99,22 @@ public static class Tables
             .ThenBy(item => string.IsNullOrWhiteSpace(item.Name) ? item.Id : item.Name, StringComparer.CurrentCultureIgnoreCase)
             .ThenBy(item => item.Id, StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Display text for a version: the raw value, a dash when absent, "Desconhecida" when unknown.</summary>
+    /// <summary>
+    /// Display text for a version: the raw value, a dash when absent, "Desconhecida" when unknown.
+    /// </summary>
     public static string VersionText(SoftwareVersion? version) => version switch
     {
         null => Missing,
         { IsKnown: true } known => known.Raw,
         _ => "Desconhecida",
     };
+
+    /// <summary>
+    /// Local-time stamp used for a snapshot in the menu label and the list footer
+    /// (for example <c>28-12-2026 14:30</c>).
+    /// </summary>
+    public static string Timestamp(DateTimeOffset instant)
+        => instant.ToLocalTime().ToString("dd-MM-yyyy HH:mm", CultureInfo.InvariantCulture);
 
     private static string StateText(SoftwareItem item)
     {
