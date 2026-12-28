@@ -1,0 +1,53 @@
+using Microsoft.Extensions.DependencyInjection;
+using MotorDArranque.Core.Tools;
+using MotorDArranque.Tui;
+using MotorDArranque.Tui.Menus;
+using MotorDArranque.Tui.Startup;
+
+namespace MotorDArranque.Tui.Tests;
+
+public class CompositionRootTests
+{
+    private static ServiceProvider Build() => new ServiceCollection()
+        .AddMotorDArranque()
+        .BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
+
+    [Fact]
+    public void AddMotorDArranque_ResolvesEveryScreenAndTheMenu()
+    {
+        using ServiceProvider provider = Build();
+
+        Assert.NotNull(provider.GetRequiredService<MainMenu>());
+        Assert.NotNull(provider.GetRequiredService<InventoryScreen>());
+        Assert.NotNull(provider.GetRequiredService<InstallScreen>());
+        Assert.NotNull(provider.GetRequiredService<PackagesScreen>());
+        Assert.NotNull(provider.GetRequiredService<PackageBuilderScreen>());
+        Assert.NotNull(provider.GetRequiredService<AboutScreen>());
+        Assert.NotNull(provider.GetRequiredService<WingetStartupChecks>());
+    }
+
+    [Fact]
+    public void AddMotorDArranque_ExposesTheOneWingetAdapterAsToolAndCatalog()
+    {
+        using ServiceProvider provider = Build();
+
+        object tool = provider.GetRequiredService<ISoftwareTool>();
+        object catalog = provider.GetRequiredService<ISoftwareCatalog>();
+
+        Assert.Same(tool, catalog);
+    }
+
+    [Fact]
+    public void AddMotorDArranque_SharesOneInventoryCacheAndViewOptions()
+    {
+        using ServiceProvider provider = Build();
+
+        InventoryCache cache = provider.GetRequiredService<InventoryCache>();
+        Assert.Same(cache, provider.GetRequiredService<InventoryCache>());
+        Assert.Equal(AppPaths.InventoryCacheFile, cache.Path);
+
+        InventoryViewOptions options = provider.GetRequiredService<InventoryViewOptions>();
+        Assert.Same(options, provider.GetRequiredService<InventoryViewOptions>());
+        Assert.True(options.OnlyWingetAndStore);
+    }
+}
