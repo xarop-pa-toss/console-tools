@@ -155,6 +155,80 @@ public class WingetSoftwareToolTests
     }
 
     [Fact]
+    public async Task GetInventory_WithSourceAllowList_FiltersBeforeCatalogLookups()
+    {
+        using var temp = new TempDirectory();
+        var runner = MultiSourceRunner(MultiSourceExportJson);
+        var tool = new WingetSoftwareTool(runner, new WingetOptions { TempDirectory = temp.Path });
+
+        var result = await tool.GetInventoryAsync(new SoftwareInventoryOptions
+        {
+            Sources = ["  WINGET ", "", "msstore"],
+            MaxDegreeOfParallelism = 1,
+        });
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(3, result.Value!.Items.Count);
+        Assert.Equal(
+            new[] { "Git.Git", "7zip.7zip", "Store.App" },
+            result.Value!.Items.Select(item => item.Id));
+        Assert.DoesNotContain(result.Value!.Items, item => item.Source == "contoso");
+
+        // One export plus one show per surviving package: the excluded source never reaches the catalog.
+        List<string> shownIds = runner.Requests
+            .Where(request => WingetFake.IsVerb(request, "show"))
+            .Select(request => WingetFake.GetArgumentValue(request, "--id")!)
+            .OrderBy(id => id, StringComparer.Ordinal)
+            .ToList();
+        Assert.Equal(new[] { "7zip.7zip", "Git.Git", "Store.App" }, shownIds);
+        Assert.Equal(4, runner.Requests.Count);
+    }
+
+    [Fact]
+    public async Task GetInventory_WithNullSourceAllowList_KeepsEverySource()
+    {
+        using var temp = new TempDirectory();
+        var runner = MultiSourceRunner(MultiSourceExportJson);
+        var tool = new WingetSoftwareTool(runner, new WingetOptions { TempDirectory = temp.Path });
+
+        var result = await tool.GetInventoryAsync(new SoftwareInventoryOptions { Sources = null });
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(4, result.Value!.Items.Count);
+        Assert.Contains(result.Value!.Items, item => item.Source == "contoso");
+    }
+
+    [Fact]
+    public async Task GetInventory_WithOnlyBlankSourceEntries_KeepsEverySource()
+    {
+        using var temp = new TempDirectory();
+        var runner = MultiSourceRunner(MultiSourceExportJson);
+        var tool = new WingetSoftwareTool(runner, new WingetOptions { TempDirectory = temp.Path });
+
+        var result = await tool.GetInventoryAsync(new SoftwareInventoryOptions { Sources = ["", "   "] });
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(4, result.Value!.Items.Count);
+        Assert.Contains(result.Value!.Items, item => item.Source == "contoso");
+    }
+
+    [Fact]
+    public async Task GetInventory_WithSourceAllowListExcludingEverything_SkipsAllLookupsAndReturnsEmptyState()
+    {
+        using var temp = new TempDirectory();
+        var runner = MultiSourceRunner(MultiSourceExportJson);
+        var tool = new WingetSoftwareTool(runner, new WingetOptions { TempDirectory = temp.Path });
+
+        var result = await tool.GetInventoryAsync(new SoftwareInventoryOptions { Sources = ["nonexistent"] });
+
+        Assert.True(result.IsSuccess);
+        Assert.Empty(result.Value!.Items);
+        Assert.Equal("winget", result.Value!.ToolId);
+        Assert.Single(runner.Requests);
+        Assert.True(WingetFake.IsVerb(runner.Requests[0], "export"));
+    }
+
+    [Fact]
     public async Task GetInventory_ResolveAvailableVersionsDisabled_OnlyRunsExport()
     {
         using var temp = new TempDirectory();
@@ -951,6 +1025,50 @@ public class WingetSoftwareToolTests
         Assert.Equal(OperationErrorCode.InvalidRequest, result.Error!.Code);
         Assert.Empty(runner.Requests);
     }
+
+    private const string MultiSourceExportJson = """
+        {
+          "Sources": [
+            {
+              "Packages": [
+                { "PackageIdentifier": "Git.Git", "Version": "2.47.1" },
+                { "PackageIdentifier": "7zip.7zip", "Version": "24.09" }
+              ],
+              "SourceDetails": { "Name": "winget" }
+            },
+            {
+              "Packages": [
+                { "PackageIdentifier": "Store.App", "Version": "1.0.0" }
+              ],
+              "SourceDetails": { "Name": "msstore" }
+            },
+            {
+              "Packages": [
+                { "PackageIdentifier": "Other.App", "Version": "9.9" }
+              ],
+              "SourceDetails": { "Name": "contoso" }
+            }
+          ]
+        }
+        """;
+
+    private static FakeProcessRunner MultiSourceRunner(string exportJson)
+        => new((request, _) =>
+        {
+            if (WingetFake.IsVerb(request, "export"))
+            {
+                File.WriteAllText(WingetFake.GetArgumentValue(request, "--output")!, exportJson);
+                return Task.FromResult(WingetFake.Exit(0));
+            }
+
+            if (WingetFake.IsVerb(request, "show"))
+            {
+                string id = WingetFake.GetArgumentValue(request, "--id")!;
+                return Task.FromResult(WingetFake.Exit(0, $"Found {id} [{id}]\r\nVersion: 2.0\r\n"));
+            }
+
+            throw new InvalidOperationException($"Unexpected winget invocation: {string.Join(' ', request.Arguments)}");
+        });
 
     private static FakeProcessRunner ExportOnlyRunner(string exportJson)
         => new((request, _) =>

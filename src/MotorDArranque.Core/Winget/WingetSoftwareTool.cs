@@ -38,6 +38,12 @@ public sealed class WingetSoftwareTool : ISoftwareTool
         Capabilities = [ToolCapabilities.Software],
     };
 
+    /// <summary>
+    /// Captures the installed software: runs <c>winget export</c>, drops sources not listed in
+    /// <see cref="SoftwareInventoryOptions.Sources"/> (when that allow-list is set), then resolves each
+    /// remaining package's display name and available version from the catalog when
+    /// <see cref="SoftwareInventoryOptions.ResolveAvailableVersions"/> is enabled.
+    /// </summary>
     public async Task<OperationResult<SoftwareState>> GetInventoryAsync(
         SoftwareInventoryOptions? options = null,
         IProgress<ToolProgress>? progress = null,
@@ -54,7 +60,8 @@ public sealed class WingetSoftwareTool : ISoftwareTool
             return OperationResult<SoftwareState>.Failure(exported.Error!);
         }
 
-        IReadOnlyList<SoftwareItem> items = exported.Value!;
+        // Filter before the catalog lookups: an excluded source must not cost a winget show call.
+        IReadOnlyList<SoftwareItem> items = FilterBySource(exported.Value!, options.Sources);
         if (options.ResolveAvailableVersions && items.Count > 0)
         {
             items = await ResolveAvailableVersionsAsync(items, options, progress, cancellationToken)
@@ -278,6 +285,39 @@ public sealed class WingetSoftwareTool : ISoftwareTool
                 ["exitCode"] = (value.ExitCode ?? 0).ToString(CultureInfo.InvariantCulture),
             },
         });
+    }
+
+    /// <summary>
+    /// Applies <see cref="SoftwareInventoryOptions.Sources"/>: an unset or effectively empty allow-list keeps
+    /// every item; otherwise only items whose source is in the list survive (case-insensitive, blank entries
+    /// in the list ignored). Items with an empty source are excluded once a filter is active.
+    /// </summary>
+    private static IReadOnlyList<SoftwareItem> FilterBySource(
+        IReadOnlyList<SoftwareItem> items,
+        IReadOnlyList<string>? sources)
+    {
+        if (sources is null || sources.Count == 0)
+        {
+            return items;
+        }
+
+        var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string source in sources)
+        {
+            if (!string.IsNullOrWhiteSpace(source))
+            {
+                allowed.Add(source.Trim());
+            }
+        }
+
+        if (allowed.Count == 0)
+        {
+            return items;
+        }
+
+        return items
+            .Where(item => allowed.Contains(item.Source.Trim()))
+            .ToList();
     }
 
     private async Task<OperationResult<SoftwareOperationResult>> RunPackageOperationAsync(

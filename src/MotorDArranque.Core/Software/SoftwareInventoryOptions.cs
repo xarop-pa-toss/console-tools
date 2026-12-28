@@ -13,4 +13,18 @@ public sealed record SoftwareInventoryOptions
 
     /// <summary>Upper bound of concurrent catalog lookups. Values below 1 are treated as 1.</summary>
     public int MaxDegreeOfParallelism { get; init; } = 4;
+
+    /// <summary>
+    /// Optional allow-list of source names (for example <c>winget</c> or <c>msstore</c>). When non-empty, items
+    /// from any other source (and items whose source is empty) are dropped right after the export and before
+    /// catalog lookups run, so filtering also avoids <c>winget show</c> work for excluded packages.
+    /// <c>null</c> or an empty list keeps every source — the default, unchanged behavior. Comparison is
+    /// case-insensitive and blank entries are ignored.
+    /// </summary>
+    /// <remarks>
+    /// The TUI deliberately leaves this unset: it loads and caches the full snapshot and applies the
+    /// "WinGet + Microsoft Store only" view in the presentation layer, so toggling that view never needs a
+    /// new winget run. This option is for callers (controller, agent) that only care about some sources.
+    /// </remarks>
+    public IReadOnlyList<string>? Sources { get; init; }
 }
