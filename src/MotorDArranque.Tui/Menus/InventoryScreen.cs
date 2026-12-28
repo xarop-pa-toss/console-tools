@@ -72,7 +72,7 @@ public sealed class InventoryScreen(
 
         List<SoftwareItem> selected = AnsiConsole.Prompt(
             new MultiSelectionPrompt<SoftwareItem>()
-                .Title($"[bold]Selecione os pacotes a {Verb(kind)}[/]")
+                .Title($"[bold]Seleccione os pacotes a {Verb(kind)}[/]")
                 .NotRequired()
                 .PageSize(25)
                 .UseConverter(ChoiceLabel)

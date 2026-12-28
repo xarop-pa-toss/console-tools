@@ -60,6 +60,8 @@ public sealed class WingetStartupChecks(
         if (!AnsiConsole.Confirm("Instalar o WinGet agora?"))
         {
             logger.LogWarning("winget is missing and the operator declined installation.");
+            menuHandler.Handle(UiResult.Failure(
+                "O Motor d'Arranque precisa do WinGet para funcionar. A terminar."));
             return false;
         }
 
