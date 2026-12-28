@@ -6,6 +6,9 @@
 ## Status
 
 - **v0 — intent locked, architecture decisions open.** (2026-12-28)
+- **Progress (2026-12-28):** Phase 0 ✅, Phase 1 ✅, Phase 1.5 ✅. Build 0 warnings /
+  0 errors; 225 tests green (160 Core, 65 Tui). Next: **Phase 2 (agent runtime)** —
+  open decisions D2 (agent form), D3 (transport/auth), D5 (winget execution identity).
 - Owner: operator (Ricardo). Maintained by the CEO role.
 - Nothing in this file is code. Code is dispatched only after the intent and the
   relevant decision are confirmed.
