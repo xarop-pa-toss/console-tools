@@ -32,6 +32,9 @@ public enum InventoryLoadSource
 /// returns a single <see cref="UiResult"/>; the main menu renders it once. A full load stores the snapshot
 /// in <see cref="InventoryCache"/>; the "only WinGet + Microsoft Store" view (<see cref="InventoryFilter"/>)
 /// is applied here, at presentation time, so toggling it or re-opening the cached list never reloads.
+/// Once loaded, the screen loops on the rendered list: the action prompt exposes "Voltar ao menu principal"
+/// (and Esc) and the selection prompt states on-prompt that Esc returns to the list — both back paths keep
+/// the snapshot already in memory, so going back never triggers another winget run.
 /// </remarks>
 public sealed class InventoryScreen(
     InventoryLoader loader,
@@ -42,7 +45,7 @@ public sealed class InventoryScreen(
 {
     private const string FilterNote = "filtro: só WinGet + Loja Microsoft";
 
-    private enum InventoryAction
+    internal enum InventoryAction
     {
         Upgrade,
         Uninstall,
@@ -93,9 +96,53 @@ public sealed class InventoryScreen(
                 "Desactive o filtro no menu principal para os ver.");
         }
 
+        // The list stays loaded in memory for the whole loop: going back from a selection prompt re-renders
+        // the same snapshot (no winget run) and the operator keeps the list they were working on.
+        while (true)
+        {
+            RenderList(items, state, filterActive, hidden, total);
+
+            InventoryAction action = AnsiConsole.Prompt(CreateActionPrompt());
+            if (action == InventoryAction.Back)
+            {
+                return UiResult.Nothing();
+            }
+
+            SoftwareOperationKind kind = ToKind(action);
+
+            // An empty result means the operator left the prompt with Esc ("voltar à lista") or confirmed
+            // nothing: both go back to the list instead of closing the flow.
+            List<SoftwareItem> selected = AnsiConsole.Prompt(CreateSelectionPrompt(kind, items));
+            if (selected.Count == 0)
+            {
+                logger.LogInformation("Inventory: {Kind} returned to the list without a selection.", kind);
+                continue;
+            }
+
+            if (!AnsiConsole.Confirm($"Confirmar {Verb(kind)} de {selected.Count} pacote(s)?"))
+            {
+                logger.LogInformation("Inventory: {Kind} cancelled by the operator; back to the list.", kind);
+                continue;
+            }
+
+            IReadOnlyList<SoftwarePackageRequest> requests = selected.Select(ToRequest).ToList();
+            IReadOnlyList<ItemOutcome> outcomes = await packageOperations.RunAsync(kind, requests, cancellationToken);
+
+            return PackageOperations.Summarize(kind, outcomes);
+        }
+    }
+
+    private static void RenderList(
+        IReadOnlyList<SoftwareItem> items,
+        SoftwareState state,
+        bool filterActive,
+        int hidden,
+        int total)
+    {
         AnsiConsole.WriteLine();
         AnsiConsole.Write(Tables.Inventory(items, filterActive ? FilterNote : null));
         AnsiConsole.WriteLine();
+
         if (filterActive)
         {
             AnsiConsole.MarkupLine(
@@ -105,47 +152,49 @@ public sealed class InventoryScreen(
 
         AnsiConsole.MarkupLine($"[grey]Lista obtida em {Markup.Escape(Tables.Timestamp(state.CapturedAt))}.[/]");
         AnsiConsole.WriteLine();
+    }
 
-        InventoryAction action = AnsiConsole.Prompt(
-            new SelectionPrompt<InventoryAction>()
-                .Title("[bold]Operação[/]")
-                .PageSize(10)
-                .AddChoices(InventoryAction.Upgrade, InventoryAction.Uninstall, InventoryAction.Back)
-                .UseConverter(ActionLabel)
-                .HighlightStyle(Styles.Highlight));
+    /// <summary>
+    /// Builds the operation prompt. "Voltar ao menu principal" is a visible choice and Esc is wired to the
+    /// same result, so leaving the flow never depends on guessing a key.
+    /// </summary>
+    internal static SelectionPrompt<InventoryAction> CreateActionPrompt()
+    {
+        var prompt = new SelectionPrompt<InventoryAction>()
+            .Title(
+                "[bold]Operação[/]\n" +
+                "[grey]Actualizar ou desinstalar pacotes desta lista; Esc volta ao menu principal.[/]")
+            .PageSize(10)
+            .AddChoices(InventoryAction.Upgrade, InventoryAction.Uninstall, InventoryAction.Back)
+            .UseConverter(ActionLabel)
+            .HighlightStyle(Styles.Highlight)
+            .AddCancelResult(InventoryAction.Back);
 
-        if (action == InventoryAction.Back)
-        {
-            return UiResult.Nothing();
-        }
+        return prompt;
+    }
 
-        SoftwareOperationKind kind = ToKind(action);
+    /// <summary>
+    /// Builds the multi-select prompt. Esc is wired to "no selection", which the caller treats as "voltar à
+    /// lista": the way back is written on the prompt itself rather than left for the operator to discover.
+    /// </summary>
+    internal static MultiSelectionPrompt<SoftwareItem> CreateSelectionPrompt(
+        SoftwareOperationKind kind,
+        IReadOnlyList<SoftwareItem> items)
+    {
+        var prompt = new MultiSelectionPrompt<SoftwareItem>()
+            .Title(
+                $"[bold]Seleccione os pacotes a {Verb(kind)}[/]\n" +
+                "[grey]Esc volta à lista (a lista mantém-se, sem recarregar).[/]")
+            .NotRequired()
+            .PageSize(25)
+            .UseConverter(ChoiceLabel)
+            .HighlightStyle(Styles.Highlight)
+            .AddChoices(items)
+            .AddCancelResult(new List<SoftwareItem>());
 
-        List<SoftwareItem> selected = AnsiConsole.Prompt(
-            new MultiSelectionPrompt<SoftwareItem>()
-                .Title($"[bold]Seleccione os pacotes a {Verb(kind)}[/]")
-                .NotRequired()
-                .PageSize(25)
-                .UseConverter(ChoiceLabel)
-                .HighlightStyle(Styles.Highlight)
-                .AddChoices(items));
+        prompt.InstructionsText = "[grey]Espaço = marcar/desmarcar · Enter = confirmar · Esc = voltar à lista[/]";
 
-        if (selected.Count == 0)
-        {
-            logger.LogInformation("Inventory: nothing selected for {Kind}.", kind);
-            return UiResult.Nothing();
-        }
-
-        if (!AnsiConsole.Confirm($"Confirmar {Verb(kind)} de {selected.Count} pacote(s)?"))
-        {
-            logger.LogInformation("Inventory: {Kind} cancelled by the operator.", kind);
-            return UiResult.Nothing();
-        }
-
-        IReadOnlyList<SoftwarePackageRequest> requests = selected.Select(ToRequest).ToList();
-        IReadOnlyList<ItemOutcome> outcomes = await packageOperations.RunAsync(kind, requests, cancellationToken);
-
-        return PackageOperations.Summarize(kind, outcomes);
+        return prompt;
     }
 
     private async Task<OperationResult<SoftwareState>> LoadFullAsync(CancellationToken cancellationToken)
@@ -178,7 +227,7 @@ public sealed class InventoryScreen(
     {
         InventoryAction.Upgrade => "Actualizar",
         InventoryAction.Uninstall => "Desinstalar",
-        _ => "Voltar",
+        _ => "Voltar ao menu principal",
     };
 
     private static SoftwareOperationKind ToKind(InventoryAction action) => action == InventoryAction.Upgrade
