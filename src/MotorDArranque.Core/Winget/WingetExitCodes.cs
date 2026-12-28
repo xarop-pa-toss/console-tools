@@ -4,8 +4,8 @@ namespace MotorDArranque.Core.Winget;
 
 /// <summary>
 /// Canonical mapping of raw winget exit codes (negative HRESULT-style values) to their descriptions.
-/// This is the single Core source of truth. The legacy copy in <c>MotorDArranque.Tui/WingetOps/WingetCodigosErro.cs</c>
-/// is a duplicate left untouched in Phase 0 and removed in Phase 1.
+/// Single source of truth (decision D0c): the duplicate copy that used to live in the TUI was removed when
+/// the TUI was wired onto Core in Phase 1.
 /// </summary>
 public static class WingetExitCodes
 {
