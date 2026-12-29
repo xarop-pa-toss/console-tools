@@ -1,6 +1,7 @@
 using MotorDArranque.Core.Software;
 using MotorDArranque.Tui.Presentation;
 using MotorDArranque.Tui.Rendering;
+using Spectre.Console;
 using Spectre.Console.Testing;
 
 namespace MotorDArranque.Tui.Tests;
@@ -47,13 +48,30 @@ public class TablesTests
         Assert.Contains("Id", output);
         Assert.Contains("Instalado", output);
         Assert.Contains("Disponível", output);
-        Assert.Contains("Estado", output);
         Assert.Contains("Git.Git", output);
         Assert.Contains("2.47.1", output);
         Assert.Contains("2.48.0", output);
-        Assert.Contains("Actualização disponível", output);
-        Assert.Contains("Actualizado", output);
         Assert.Contains("1 com actualização disponível", output);
+    }
+
+    [Fact]
+    public void Inventory_HasNoEstadoColumn_StateLivesInTheAvailableVersionColour()
+    {
+        var items = new[]
+        {
+            Item("Git.Git", "Git", installed: "2.47.1", available: "2.48.0"),
+            Item("7zip.7zip", "7-Zip", installed: "24.09", available: "24.09"),
+        };
+        TestConsole console = CreateConsole();
+
+        console.Write(Tables.Inventory(items));
+
+        string output = console.Output;
+        Assert.DoesNotContain("Estado", output);
+        Assert.DoesNotContain("Actualização disponível", output);
+        Assert.DoesNotContain("Actualizado", output);
+        Assert.DoesNotContain("Por verificar", output);
+        Assert.DoesNotContain("Não instalado", output);
     }
 
     [Fact]
@@ -89,7 +107,7 @@ public class TablesTests
     }
 
     [Fact]
-    public void Inventory_UnresolvedVersionIsReportedAsNotChecked()
+    public void Inventory_UnresolvedAvailableVersion_RendersADashNeutrally_NeverAsUpToDate()
     {
         var items = new[] { Item("Unresolved.Pkg", "Unresolved", installed: "1.0") };
         TestConsole console = CreateConsole();
@@ -97,8 +115,75 @@ public class TablesTests
         console.Write(Tables.Inventory(items));
 
         string output = console.Output;
-        Assert.Contains("Por verificar", output);
+        Assert.Contains("Unresolved.Pkg", output);
+        Assert.Contains("—", output);
+        Assert.DoesNotContain("Por verificar", output);
         Assert.DoesNotContain("Actualização disponível", output);
+    }
+
+    [Fact]
+    public void AvailableVersionStyle_UpdateAvailable_IsYellow()
+    {
+        Style style = Tables.AvailableVersionStyle(Item("Git.Git", "Git", installed: "2.47.1", available: "2.48.0"));
+
+        Assert.Equal(Color.Yellow, style.Foreground);
+    }
+
+    [Fact]
+    public void AvailableVersionStyle_InstalledAndCurrent_IsGreen()
+    {
+        Style style = Tables.AvailableVersionStyle(Item("7zip.7zip", "7-Zip", installed: "24.09", available: "24.09"));
+
+        Assert.Equal(Color.Green, style.Foreground);
+    }
+
+    [Fact]
+    public void AvailableVersionStyle_NotResolved_IsNeutralGrey_NotGreen()
+    {
+        Style style = Tables.AvailableVersionStyle(Item("Unresolved.Pkg", "Unresolved", installed: "1.0"));
+
+        Assert.Equal(Color.Grey, style.Foreground);
+        Assert.Equal("—", Tables.VersionText(Item("Unresolved.Pkg", installed: "1.0").AvailableVersion));
+    }
+
+    [Fact]
+    public void AvailableVersionStyle_UnknownAvailableVersion_IsNeutralGrey_NotGreen()
+    {
+        // A lookup that reported "Unknown" tells us nothing about being up to date.
+        Style style = Tables.AvailableVersionStyle(Item("Unknown.Pkg", "Unknown", installed: "1.0", available: "Unknown"));
+
+        Assert.Equal(Color.Grey, style.Foreground);
+    }
+
+    [Fact]
+    public void AvailableVersionStyle_NotInstalledPackage_IsNotColouredAsUpToDate()
+    {
+        // A package that is not installed is neither "update available" nor "up to date".
+        Style style = Tables.AvailableVersionStyle(Item("NotInstalled.Pkg", "Not installed", available: "3.0"));
+
+        Assert.Equal(Color.Grey, style.Foreground);
+    }
+
+    [Fact]
+    public void Inventory_RendersTheAvailableVersionColoursInTheTable_NotJustInTheStyleHelper()
+    {
+        var items = new[]
+        {
+            Item("Git.Git", "Git", installed: "2.47.1", available: "2.48.0"),
+            Item("7zip.7zip", "7-Zip", installed: "24.09", available: "24.09"),
+            Item("Unresolved.Pkg", "Unresolved", installed: "1.0"),
+        };
+        var console = new TestConsole { EmitAnsiSequences = true };
+        console.Profile.Width = 400;
+        console.Profile.Capabilities.Unicode = true;
+
+        console.Write(Tables.Inventory(items));
+
+        // Spectre's 8-bit codes for the three states: yellow 11, green 2, grey 8.
+        string output = console.Output;
+        Assert.Contains("\u001b[38;5;11m2.48.0", output); // yellow: update available
+        Assert.Contains("\u001b[38;5;2m24.09", output);    // green: installed and up to date
+        Assert.Contains("\u001b[38;5;8m—", output);        // grey: nothing verified
     }
 
     [Fact]
@@ -127,7 +212,16 @@ public class TablesTests
     [Fact]
     public void Inventory_WithCaptionNote_ShowsTheNoteNextToTheUpdateCount()
     {
-        var items = new[] { Item("Git.Git", "Git", installed: "2.47.1", available: "2.48.0") };
+        // A wide table so the caption (update count + note) stays on one line: Spectre wraps a caption to the
+        // table width, which is now narrower because the Estado column is gone.
+        var items = new[]
+        {
+            Item(
+                "Contoso.VeryLongPackageIdentifier",
+                "Contoso Very Long Program Name",
+                installed: "2.47.1",
+                available: "2.48.0"),
+        };
         TestConsole console = CreateConsole();
 
         console.Write(Tables.Inventory(items, "filtro: só WinGet + Loja Microsoft"));
