@@ -19,6 +19,7 @@ public class CompositionRootTests
 
         Assert.NotNull(provider.GetRequiredService<MainMenu>());
         Assert.NotNull(provider.GetRequiredService<InventoryScreen>());
+        Assert.NotNull(provider.GetRequiredService<InventoryFilterScreen>());
         Assert.NotNull(provider.GetRequiredService<InstallScreen>());
         Assert.NotNull(provider.GetRequiredService<PackagesScreen>());
         Assert.NotNull(provider.GetRequiredService<PackageBuilderScreen>());
@@ -48,6 +49,7 @@ public class CompositionRootTests
 
         InventoryViewOptions options = provider.GetRequiredService<InventoryViewOptions>();
         Assert.Same(options, provider.GetRequiredService<InventoryViewOptions>());
-        Assert.True(options.OnlyWingetAndStore);
+        Assert.Equal(InventoryFilterMode.InstalledByWingetOrStore, options.Mode);
+        Assert.False(options.HasAvailableUpdatesOnly);
     }
 }

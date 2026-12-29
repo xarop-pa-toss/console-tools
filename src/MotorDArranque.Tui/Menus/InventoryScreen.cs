@@ -30,8 +30,10 @@ public enum InventoryLoadSource
 /// Everything happens inside this one flow — there is no recursion back into the inventory from an
 /// operations menu, which is what the old <c>ListagemProgramas</c>/<c>ProgOpsMenu</c> pair did. The flow
 /// returns a single <see cref="UiResult"/>; the main menu renders it once. A full load stores the snapshot
-/// in <see cref="InventoryCache"/>; the "only WinGet + Microsoft Store" view (<see cref="InventoryFilter"/>)
-/// is applied here, at presentation time, so toggling it or re-opening the cached list never reloads.
+/// in <see cref="InventoryCache"/>; the view filter (<see cref="InventoryFilter"/>: radio mode — installed by
+/// or managed by WinGet/Store — plus the updates-only toggle) is applied here, at presentation time, so
+/// changing it or re-opening the cached list never reloads. The active filter is always stated in the table
+/// caption, the footer, the log line and the empty-result message.
 /// Once loaded, the screen loops on the rendered list: the action prompt exposes "Voltar ao menu principal"
 /// (and Esc) and the selection prompt states on-prompt that Esc returns to the list — both back paths keep
 /// the snapshot already in memory, so going back never triggers another winget run.
@@ -43,8 +45,6 @@ public sealed class InventoryScreen(
     PackageOperations packageOperations,
     ILogger<InventoryScreen> logger)
 {
-    private const string FilterNote = "filtro: só WinGet + Loja Microsoft";
-
     internal enum InventoryAction
     {
         Upgrade,
@@ -67,17 +67,22 @@ public sealed class InventoryScreen(
             return UiResult.Failure(ErrorText.Describe(inventory.Error, "Não foi possível obter a lista de programas."));
         }
 
-        int total = state.Items.Count;
-        bool filterActive = viewOptions.OnlyWingetAndStore;
-        IReadOnlyList<SoftwareItem> items = InventoryFilter.Apply(state.Items, filterActive);
-        int hidden = total - items.Count;
+        // Snapshot the filter once: the dialog that edits it lives in the main menu, not inside this loop.
+        InventoryFilterMode mode = viewOptions.Mode;
+        bool updatesOnly = viewOptions.HasAvailableUpdatesOnly;
+        InventoryFilterResult filtered = InventoryFilter.Apply(state.Items, mode, updatesOnly);
+        IReadOnlyList<SoftwareItem> items = filtered.Items;
+        int total = filtered.Total;
+        int hidden = filtered.Hidden;
 
         logger.LogInformation(
-            "Inventory: {Shown} of {Total} package(s) shown ({Updates} with an update available, source filter {Filter}, snapshot {CapturedAt:o}).",
+            "Inventory: {Shown} of {Total} package(s) shown ({Hidden} hidden; filter: {Mode}, updates only {UpdatesOnly}; {Updates} with an update available; snapshot {CapturedAt:o}).",
             items.Count,
             total,
+            hidden,
+            mode,
+            updatesOnly ? "on" : "off",
             items.Count(item => item.UpdateAvailable),
-            filterActive ? "on" : "off",
             state.CapturedAt);
 
         if (items.Count == 0)
@@ -90,17 +95,17 @@ public sealed class InventoryScreen(
                 return UiResult.Ok($"{origin} programas instalados pelo WinGet.");
             }
 
-            // The list itself is not empty — the active source filter hides every item.
+            // The list itself is not empty — the active view filter hides every item. Say which one.
             return UiResult.Ok(
-                $"O filtro 'só WinGet + Loja Microsoft' está activo e oculta os {total} pacote(s) desta lista. " +
-                "Desactive o filtro no menu principal para os ver.");
+                $"O filtro activo ({InventoryFilter.Summary(viewOptions)}) oculta os {total} pacote(s) desta lista. " +
+                "Altere os filtros no menu principal para os ver.");
         }
 
         // The list stays loaded in memory for the whole loop: going back from a selection prompt re-renders
         // the same snapshot (no winget run) and the operator keeps the list they were working on.
         while (true)
         {
-            RenderList(items, state, filterActive, hidden, total);
+            RenderList(items, state, hidden, total);
 
             InventoryAction action = AnsiConsole.Prompt(CreateActionPrompt());
             if (action == InventoryAction.Back)
@@ -132,23 +137,15 @@ public sealed class InventoryScreen(
         }
     }
 
-    private static void RenderList(
-        IReadOnlyList<SoftwareItem> items,
-        SoftwareState state,
-        bool filterActive,
-        int hidden,
-        int total)
+    private void RenderList(IReadOnlyList<SoftwareItem> items, SoftwareState state, int hidden, int total)
     {
         AnsiConsole.WriteLine();
-        AnsiConsole.Write(Tables.Inventory(items, filterActive ? FilterNote : null));
+        AnsiConsole.Write(Tables.Inventory(items, InventoryFilter.CaptionNote(viewOptions)));
         AnsiConsole.WriteLine();
 
-        if (filterActive)
-        {
-            AnsiConsole.MarkupLine(
-                $"[grey]Filtro activo: só WinGet + Loja Microsoft — {hidden} de {total} pacote(s) oculto(s). " +
-                "Altere o filtro no menu principal.[/]");
-        }
+        AnsiConsole.MarkupLine(
+            $"[grey]Filtro activo: {Markup.Escape(InventoryFilter.Summary(viewOptions))} — " +
+            $"{hidden} de {total} pacote(s) oculto(s). Altere os filtros no menu principal.[/]");
 
         AnsiConsole.MarkupLine($"[grey]Lista obtida em {Markup.Escape(Tables.Timestamp(state.CapturedAt))}.[/]");
         AnsiConsole.WriteLine();

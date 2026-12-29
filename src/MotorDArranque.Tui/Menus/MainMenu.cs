@@ -18,8 +18,10 @@ namespace MotorDArranque.Tui.Menus;
 /// </para>
 /// <para>
 /// The menu entries are grouped: the inventory entry is unfolded into its full load, its cached "last list"
-/// (only offered when <see cref="InventoryCache"/> has a usable snapshot) and the default-on source filter
-/// toggle. Spectre 0.57's <see cref="SelectionPrompt{T}"/> has no non-selectable separator rows, but
+/// (only offered when <see cref="InventoryCache"/> has a usable snapshot) and the filters dialog
+/// (<see cref="InventoryFilterScreen"/>: radio installed-by / managed-by WinGet-Loja plus the updates-only
+/// toggle), whose label summarizes the active filter state. Spectre 0.57's
+/// <see cref="SelectionPrompt{T}"/> has no non-selectable separator rows, but
 /// <see cref="SelectionPromptExtensions.AddChoiceGroup{T}"/> adds an unselectable group header (skipped by
 /// navigation in <see cref="SelectionMode.Leaf"/>) — rendering that header as a horizontal rule gives the
 /// divider lines between groups without a selectable dead row.
@@ -28,6 +30,7 @@ namespace MotorDArranque.Tui.Menus;
 public sealed class MainMenu(
     MenuHandler menuHandler,
     InventoryScreen inventoryScreen,
+    InventoryFilterScreen filterScreen,
     InstallScreen installScreen,
     PackagesScreen packagesScreen,
     AboutScreen aboutScreen,
@@ -44,7 +47,7 @@ public sealed class MainMenu(
 
         LoadFull,
         LoadCached,
-        ToggleSourceFilter,
+        Filters,
         Install,
         Packages,
         About,
@@ -62,14 +65,12 @@ public sealed class MainMenu(
             ConsoleUtils.PrintLogo();
 
             MenuChoice choice = PromptChoice();
-            while (choice == MenuChoice.ToggleSourceFilter)
+            while (choice == MenuChoice.Filters)
             {
-                // The toggle flips and the same prompt is re-shown (no screen clear, so the operator sees
-                // the label change); nothing is loaded or cached by the toggle itself.
-                viewOptions.OnlyWingetAndStore = !viewOptions.OnlyWingetAndStore;
-                logger.LogInformation(
-                    "Main menu: source filter {State}.",
-                    viewOptions.OnlyWingetAndStore ? "enabled" : "disabled");
+                // The filters dialog edits the shared view options in place and re-prompts the menu (no
+                // screen clear, so the operator sees the summary label change); nothing is loaded or cached
+                // by the dialog itself.
+                filterScreen.Run();
                 choice = PromptChoice();
             }
 
@@ -116,7 +117,7 @@ public sealed class MainMenu(
             inventoryChoices.Add(MenuChoice.LoadCached);
         }
 
-        inventoryChoices.Add(MenuChoice.ToggleSourceFilter);
+        inventoryChoices.Add(MenuChoice.Filters);
 
         prompt.AddChoiceGroup(MenuChoice.InventoryGroup, inventoryChoices);
         prompt.AddChoiceGroup(MenuChoice.ProgramsGroup, new[] { MenuChoice.Install, MenuChoice.Packages });
@@ -142,14 +143,23 @@ public sealed class MainMenu(
         MenuChoice.SystemGroup => Divider("Aplicação"),
         MenuChoice.LoadFull => "Carregar lista completa (com actualizações)",
         MenuChoice.LoadCached => $"Carregar última lista ({CachedLabel()})",
-        MenuChoice.ToggleSourceFilter => viewOptions.OnlyWingetAndStore
-            ? "Filtro: só WinGet + Loja Microsoft [green](activado)[/]"
-            : "Filtro: só WinGet + Loja Microsoft [grey](desactivado)[/]",
+        MenuChoice.Filters => FiltersLabel(viewOptions),
         MenuChoice.Install => "Instalar programa",
         MenuChoice.Packages => "Pacotes de Programas",
         MenuChoice.About => "Sobre",
         _ => "Sair",
     };
+
+    /// <summary>
+    /// Menu entry for the filters dialog: summarizes the active filter state (mode and updates toggle) so
+    /// the operator sees what the inventory list will show without opening the dialog.
+    /// </summary>
+    internal static string FiltersLabel(InventoryViewOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        return $"[grey]Filtros:[/] {Markup.Escape(InventoryFilter.Summary(options))}";
+    }
 
     private string CachedLabel()
     {

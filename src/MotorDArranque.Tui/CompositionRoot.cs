@@ -20,7 +20,9 @@ namespace MotorDArranque.Tui;
 /// Spectre alone (D0b) — logs go to a file and nothing else writes to the console. The graph lives here
 /// rather than in <c>Program.cs</c> so a test can resolve it and catch a missing registration without a
 /// manual smoke test. The winget adapter is registered once and exposed as both <see cref="ISoftwareTool"/>
-/// and <see cref="ISoftwareCatalog"/> — one source of truth for the tool.
+/// and <see cref="ISoftwareCatalog"/> — one source of truth for the tool. On Windows the registry-backed
+/// install-marker source is registered here and handed to the winget adapter and the inventory cache (the
+/// only two places that need install provenance); Core stays headless and the tests never touch the registry.
 /// </remarks>
 public static class CompositionRoot
 {
@@ -37,7 +39,18 @@ public static class CompositionRoot
         });
 
         services.AddSingleton<IProcessRunner, ProcessRunner>();
-        services.AddSingleton<WingetSoftwareTool>();
+
+        // Registry access is Windows-only; on any other platform the cache still gets the msstore source
+        // rule and the adapter runs without ARP markers.
+        if (OperatingSystem.IsWindows())
+        {
+            services.AddSingleton<IWingetInstallMarkerSource, WindowsRegistryInstallMarkerSource>();
+        }
+
+        services.AddSingleton(sp => new WingetSoftwareTool(
+            sp.GetRequiredService<IProcessRunner>(),
+            options: null,
+            installMarkers: sp.GetService<IWingetInstallMarkerSource>()));
         services.AddSingleton<ISoftwareTool>(serviceProvider => serviceProvider.GetRequiredService<WingetSoftwareTool>());
         services.AddSingleton<ISoftwareCatalog>(serviceProvider => serviceProvider.GetRequiredService<WingetSoftwareTool>());
 
@@ -45,10 +58,12 @@ public static class CompositionRoot
         services.AddSingleton<WingetStartupChecks>();
         services.AddSingleton(sp => new InventoryCache(
             AppPaths.InventoryCacheFile,
-            sp.GetRequiredService<ILogger<InventoryCache>>()));
+            sp.GetRequiredService<ILogger<InventoryCache>>(),
+            sp.GetService<IWingetInstallMarkerSource>()));
         services.AddSingleton<InventoryViewOptions>();
         services.AddSingleton<InventoryLoader>();
         services.AddSingleton<PackageOperations>();
+        services.AddSingleton<InventoryFilterScreen>();
         services.AddSingleton<InventoryScreen>();
         services.AddSingleton<InstallScreen>();
         services.AddSingleton<PackageBuilderScreen>();

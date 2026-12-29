@@ -19,7 +19,8 @@ namespace MotorDArranque.Tui.Menus;
 /// pick only produces feedback and keeps the picks already made. Core does the work (inventory through
 /// <see cref="InventoryLoader"/>, catalog search through <see cref="ISoftwareCatalog"/>); the accumulation
 /// and dedup rules live in <see cref="PackageBuilder"/>. Installed programs are shown through the same
-/// source filter the operator chose for the inventory view, so the builder and the list agree.
+/// filter mode the operator chose for the inventory view (installed-by / managed-by WinGet-Loja), so the
+/// builder and the list agree; the updates-only toggle is an inventory-table refinement and is not applied.
 /// </remarks>
 public sealed class PackageBuilderScreen(
     InventoryLoader loader,
@@ -141,11 +142,16 @@ public sealed class PackageBuilderScreen(
             return;
         }
 
-        IReadOnlyList<SoftwareItem> items = InventoryFilter.Apply(loaded.Value.Items, viewOptions.OnlyWingetAndStore);
+        // The builder honours the active filter mode so its list agrees with the inventory view, but not the
+        // "só com actualizações" toggle — that refines the inventory table, it is not a package-source rule,
+        // and it must not shrink what can be picked into a package.
+        IReadOnlyList<SoftwareItem> items =
+            InventoryFilter.Apply(loaded.Value.Items, viewOptions.Mode, hasAvailableUpdatesOnly: false).Items;
         if (items.Count == 0)
         {
             AnsiConsole.WriteLine();
-            Panels.Warning("Não há programas instalados para escolher com o filtro actual.");
+            Panels.Warning(
+                $"Não há programas instalados para escolher com o filtro actual ({InventoryFilter.ModeName(viewOptions.Mode)}).");
             AnsiConsole.WriteLine();
             return;
         }
