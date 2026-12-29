@@ -28,6 +28,13 @@ public enum InventoryLoadSource
 /// </summary>
 /// <remarks>
 /// <para>
+/// Cancelling the load (Ctrl+C / "q" on the cancellable progress in <see cref="InventoryLoader"/>) throws
+/// <see cref="OperationCanceledException"/> out of this flow before anything is cached, and
+/// <see cref="MainMenu"/> turns it into the "Operação cancelada." notice — no partial snapshot is written.
+/// Cancelling an upgrade/uninstall batch is handled inside <see cref="PackageOperations"/> and returns a
+/// summary of the packages that completed.
+/// </para>
+/// <para>
 /// Everything happens inside this one flow — there is no recursion back into the inventory from an
 /// operations menu, which is what the old <c>ListagemProgramas</c>/<c>ProgOpsMenu</c> pair did. The flow
 /// returns a single <see cref="UiResult"/>; the main menu renders it once. A full load stores the snapshot
@@ -162,9 +169,11 @@ public sealed class InventoryScreen(
             }
 
             IReadOnlyList<SoftwarePackageRequest> requests = selected.Select(ToRequest).ToList();
-            IReadOnlyList<ItemOutcome> outcomes = await packageOperations.RunAsync(kind, requests, cancellationToken);
+            // Cancelling the batch (Ctrl+C / "q") is not an exception: the batch keeps the outcomes of the
+            // packages that already completed and reports how many of the requested ones finished.
+            PackageBatchResult batch = await packageOperations.RunAsync(kind, requests, cancellationToken);
 
-            return PackageOperations.Summarize(kind, outcomes);
+            return PackageOperations.Summarize(kind, batch);
         }
     }
 

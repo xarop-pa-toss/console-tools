@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using MotorDArranque.Core.Processes;
+using MotorDArranque.Tui.Cancellation;
 using MotorDArranque.Tui.Presentation;
 using Spectre.Console;
 
@@ -10,15 +11,24 @@ namespace MotorDArranque.Tui.Startup;
 /// menu opens, and offers the documented reinstall script when it cannot.
 /// </summary>
 /// <remarks>
+/// <para>
 /// The probe and the reinstall run through Core's <see cref="IProcessRunner"/>: output is captured, the
 /// child gets no console window and no way to write into the terminal while Spectre owns it (D0b).
 /// The old WGet.NET check, the WinGet self-update prompt and the elevated self-restart are gone. The
 /// winget package itself now shows up in the inventory table like any other package (it is part of the
 /// winget export), so an outdated App Installer is surfaced there instead of as a startup prompt.
+/// </para>
+/// <para>
+/// Both runs happen inside an <see cref="OperationScope"/>: Ctrl+C / "q" cancels the child process tree
+/// (Core's process runner) and surfaces as <see cref="OperationCanceledException"/>; there is no menu yet,
+/// so <c>Program.cs</c> treats a cancelled startup as a clean exit. The reinstall status line carries the
+/// cancel hint.
+/// </para>
 /// </remarks>
 public sealed class WingetStartupChecks(
     IProcessRunner processRunner,
     MenuHandler menuHandler,
+    OperationCanceller canceller,
     ILogger<WingetStartupChecks> logger)
 {
     private const string WingetExecutable = "winget";
@@ -26,18 +36,28 @@ public sealed class WingetStartupChecks(
 
     /// <summary>
     /// Runs the startup checks. Returns <c>true</c> when the main menu may open; <c>false</c> when the app
-    /// should stop (winget missing and not installed now).
+    /// should stop (winget missing and not installed now). Throws
+    /// <see cref="OperationCanceledException"/> when the operator cancels a running startup operation.
     /// </summary>
     public async Task<bool> RunAsync(CancellationToken cancellationToken = default)
     {
-        ProcessRunResult probe = await processRunner.RunAsync(
-            new ProcessRunRequest
-            {
-                FileName = WingetExecutable,
-                Arguments = ["--version"],
-                Timeout = TimeSpan.FromSeconds(30),
-            },
-            cancellationToken);
+        ProcessRunResult probe;
+        await using (OperationScope scope = canceller.Begin(cancellationToken))
+        {
+            probe = await processRunner.RunAsync(
+                new ProcessRunRequest
+                {
+                    FileName = WingetExecutable,
+                    Arguments = ["--version"],
+                    Timeout = TimeSpan.FromSeconds(30),
+                },
+                scope.Token);
+        }
+
+        if (probe.Cancelled)
+        {
+            throw new OperationCanceledException("Startup winget probe was cancelled.", cancellationToken);
+        }
 
         logger.LogInformation(
             "winget probe: started={Started} exitCode={ExitCode} version='{Version}'",
@@ -86,11 +106,33 @@ public sealed class WingetStartupChecks(
             Timeout = TimeSpan.FromMinutes(10),
         };
 
-        ProcessRunResult result = await AnsiConsole.Status()
+        ProcessRunResult? result = null;
+        await AnsiConsole.Status()
             .Spinner(Spinner.Known.Dots)
-            .StartAsync("A instalar o WinGet...", _ => processRunner.RunAsync(request, cancellationToken));
+            .StartAsync(
+                Markup.Escape(OperationCanceller.WithHint("A instalar o WinGet...")),
+                async _ =>
+                {
+                    await using OperationScope scope = canceller.Begin(cancellationToken);
+                    result = await processRunner.RunAsync(request, scope.Token);
+                });
 
+        // Best-effort cleanup of the downloaded bundle, also when the install was cancelled.
         TryDeleteInstaller();
+
+        if (result is null)
+        {
+            // The status callback did not produce a process result; treat it like a failed install.
+            menuHandler.Handle(UiResult.Failure(
+                "Não foi possível instalar o WinGet automaticamente. " +
+                "Instale-o a partir de https://aka.ms/getwinget e volte a tentar."));
+            return false;
+        }
+
+        if (result.Cancelled)
+        {
+            throw new OperationCanceledException("WinGet installation was cancelled.", cancellationToken);
+        }
 
         logger.LogInformation(
             "winget install script: started={Started} exitCode={ExitCode} timedOut={TimedOut}",

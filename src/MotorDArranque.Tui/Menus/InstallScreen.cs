@@ -29,11 +29,11 @@ public sealed class InstallScreen(PackageOperations packageOperations, ILogger<I
 
         // A null Version lets the Core adapter pick the latest available version.
         var request = new SoftwarePackageRequest { Id = packageId };
-        IReadOnlyList<ItemOutcome> outcomes = await packageOperations.RunAsync(
+        PackageBatchResult batch = await packageOperations.RunAsync(
             SoftwareOperationKind.Install,
             [request],
             cancellationToken);
 
-        return PackageOperations.Summarize(SoftwareOperationKind.Install, outcomes);
+        return PackageOperations.Summarize(SoftwareOperationKind.Install, batch);
     }
 }

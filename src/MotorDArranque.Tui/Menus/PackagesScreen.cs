@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using MotorDArranque.Core.Results;
 using MotorDArranque.Core.Software;
 using MotorDArranque.Core.Tools;
+using MotorDArranque.Tui.Cancellation;
 using MotorDArranque.Tui.Presentation;
 using MotorDArranque.Tui.Utils;
 using Spectre.Console;
@@ -13,9 +14,15 @@ namespace MotorDArranque.Tui.Menus;
 /// Core's <see cref="ISoftwareTool.ExportManifestAsync"/> / <see cref="ISoftwareTool.ImportManifestAsync"/>,
 /// and create a manifest by pick-and-choose via <see cref="PackageBuilderScreen"/>.
 /// </summary>
+/// <remarks>
+/// Export and import are long winget operations: each runs inside an <see cref="OperationScope"/> with the
+/// cancel hint in its status line, so Ctrl+C or "q" cancels the winget child (Core's process runner kills
+/// the tree) and the cancellation surfaces as the main menu's "Operação cancelada." notice.
+/// </remarks>
 public sealed class PackagesScreen(
     ISoftwareTool softwareTool,
     PackageBuilderScreen packageBuilderScreen,
+    OperationCanceller canceller,
     ILogger<PackagesScreen> logger)
 {
     private enum PackagesAction
@@ -50,7 +57,13 @@ public sealed class PackagesScreen(
     {
         OperationResult<PackageManifest> exported = await AnsiConsole.Status()
             .Spinner(Spinner.Known.Dots)
-            .StartAsync("A exportar o manifesto...", _ => softwareTool.ExportManifestAsync(progress: null, cancellationToken));
+            .StartAsync(
+                Markup.Escape(OperationCanceller.WithHint("A exportar o manifesto...")),
+                async _ =>
+                {
+                    await using OperationScope scope = canceller.Begin(cancellationToken);
+                    return await softwareTool.ExportManifestAsync(progress: null, cancellationToken: scope.Token);
+                });
 
         if (!exported.IsSuccess || exported.Value is null)
         {
@@ -115,7 +128,13 @@ public sealed class PackagesScreen(
 
         OperationResult imported = await AnsiConsole.Status()
             .Spinner(Spinner.Known.Dots)
-            .StartAsync("A importar o manifesto...", _ => softwareTool.ImportManifestAsync(manifest, progress: null, cancellationToken));
+            .StartAsync(
+                Markup.Escape(OperationCanceller.WithHint("A importar o manifesto...")),
+                async _ =>
+                {
+                    await using OperationScope scope = canceller.Begin(cancellationToken);
+                    return await softwareTool.ImportManifestAsync(manifest, progress: null, cancellationToken: scope.Token);
+                });
 
         if (!imported.IsSuccess)
         {

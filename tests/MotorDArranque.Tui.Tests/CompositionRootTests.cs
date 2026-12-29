@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using MotorDArranque.Core.Tools;
 using MotorDArranque.Tui;
+using MotorDArranque.Tui.Cancellation;
 using MotorDArranque.Tui.Menus;
 using MotorDArranque.Tui.Startup;
 
@@ -51,6 +52,17 @@ public class CompositionRootTests
         Assert.Same(options, provider.GetRequiredService<InventoryViewOptions>());
         Assert.Equal(InventoryFilterMode.InstalledByWingetOrStore, options.Mode);
         Assert.False(options.HasAvailableUpdatesOnly);
+    }
+
+    [Fact]
+    public void AddMotorDArranque_WiresTheCancelPlumbingAsOneSingleton()
+    {
+        using ServiceProvider provider = Build();
+
+        OperationCanceller canceller = provider.GetRequiredService<OperationCanceller>();
+        Assert.Same(canceller, provider.GetRequiredService<OperationCanceller>());
+        Assert.IsType<ConsoleCancelKeyProbe>(provider.GetRequiredService<ICancelKeyProbe>());
+        Assert.IsType<ConsoleInterruptSource>(provider.GetRequiredService<IConsoleInterruptSource>());
     }
 
     [Fact]

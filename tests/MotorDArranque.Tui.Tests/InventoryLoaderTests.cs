@@ -4,6 +4,7 @@ using MotorDArranque.Core.Results;
 using MotorDArranque.Core.Software;
 using MotorDArranque.Core.Tools;
 using MotorDArranque.Tui.Menus;
+using MotorDArranque.Tui.Tests.TestSupport;
 
 namespace MotorDArranque.Tui.Tests;
 
@@ -65,7 +66,7 @@ public class InventoryLoaderTests
     }
 
     private static InventoryLoader CreateLoader(InventoryViewOptions viewOptions)
-        => new(new UnusedSoftwareTool(), NullLogger<InventoryLoader>.Instance, viewOptions);
+        => new(new UnusedSoftwareTool(), NullLogger<InventoryLoader>.Instance, viewOptions, TestCanceller.Quiet());
 
     // ---------------------------------------------------------------- mode → lookup scope
 
@@ -144,7 +145,9 @@ public class InventoryLoaderTests
     {
         string label = InventoryLoader.ProgressLabel(scopedLookup: true, completed: 3, total: 9);
 
-        Assert.Equal("A verificar actualizações dos pacotes instalados por WinGet/Loja... (3/9)", label);
+        Assert.Equal(
+            "A verificar actualizações dos pacotes instalados por WinGet/Loja... (3/9) · q / Ctrl+C cancela",
+            label);
     }
 
     [Fact]
@@ -152,6 +155,14 @@ public class InventoryLoaderTests
     {
         string label = InventoryLoader.ProgressLabel(scopedLookup: false, completed: 3, total: 9);
 
-        Assert.Equal("A verificar actualizações... (3/9)", label);
+        Assert.Equal("A verificar actualizações... (3/9) · q / Ctrl+C cancela", label);
+    }
+
+    [Fact]
+    public void InitialProgressLabel_CarriesTheCancelHint()
+    {
+        Assert.Equal(
+            "A obter a lista de programas instalados... · q / Ctrl+C cancela",
+            InventoryLoader.InitialProgressLabel);
     }
 }

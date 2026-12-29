@@ -17,6 +17,12 @@ namespace MotorDArranque.Tui.Menus;
 /// and never render their own outcome, so each result is handled exactly once.
 /// </para>
 /// <para>
+/// Cancelling a flow is an operator action, not an exit and not a failure: an
+/// <see cref="OperationCanceledException"/> escaping a flow (for example an inventory load cancelled with
+/// Ctrl+C or "q") is mapped to an informational "Operação cancelada." result and the loop keeps running.
+/// Only a cancelled app-level token (or "Sair") leaves the loop.
+/// </para>
+/// <para>
 /// The menu entries are grouped: the inventory entry is unfolded into its full load, its cached "last list"
 /// (only offered when <see cref="InventoryCache"/> has a usable snapshot) and the filters dialog
 /// (<see cref="InventoryFilterScreen"/>: radio installed-by / managed-by WinGet-Loja plus the updates-only
@@ -38,7 +44,10 @@ public sealed class MainMenu(
     InventoryViewOptions viewOptions,
     ILogger<MainMenu> logger)
 {
-    private enum MenuChoice
+    /// <summary>Notice shown when a flow is cancelled by the operator (Ctrl+C / "q" / Esc).</summary>
+    internal const string CancelledNotice = "Operação cancelada.";
+
+    internal enum MenuChoice
     {
         // Group headers: unselectable in the prompt, rendered as the divider line above their entries.
         InventoryGroup,
@@ -82,23 +91,45 @@ public sealed class MainMenu(
 
             logger.LogInformation("Main menu: {Choice} selected.", choice);
 
-            UiResult result;
-            try
-            {
-                result = await RunChoiceAsync(choice, cancellationToken);
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                // One failing flow must not take the whole menu down; report it and keep the loop alive.
-                logger.LogError(ex, "Main menu: choice {Choice} failed unexpectedly.", choice);
-                result = UiResult.Failure($"Erro inesperado em '{Label(choice)}': {ex.Message}");
-            }
+            UiResult result = await RunChoiceGuardedAsync(
+                choice,
+                () => RunChoiceAsync(choice, cancellationToken),
+                Label,
+                logger);
 
             menuHandler.Handle(result);
+        }
+    }
+
+    /// <summary>
+    /// Runs one choice and maps its failures to a <see cref="UiResult"/> so the menu loop survives them: a
+    /// cancelled flow becomes the informational <see cref="CancelledNotice"/> (not a failure, not an exit)
+    /// and an unexpected exception becomes a failed result naming the choice.
+    /// </summary>
+    internal static async Task<UiResult> RunChoiceGuardedAsync(
+        MenuChoice choice,
+        Func<Task<UiResult>> run,
+        Func<MenuChoice, string> label,
+        ILogger logger)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+        ArgumentNullException.ThrowIfNull(label);
+        ArgumentNullException.ThrowIfNull(logger);
+
+        try
+        {
+            return await run();
+        }
+        catch (OperationCanceledException)
+        {
+            logger.LogInformation("Main menu: choice {Choice} cancelled by the operator.", choice);
+            return UiResult.Ok(CancelledNotice);
+        }
+        catch (Exception ex)
+        {
+            // One failing flow must not take the whole menu down; report it and keep the loop alive.
+            logger.LogError(ex, "Main menu: choice {Choice} failed unexpectedly.", choice);
+            return UiResult.Failure($"Erro inesperado em '{label(choice)}': {ex.Message}");
         }
     }
 

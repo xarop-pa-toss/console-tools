@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using MotorDArranque.Core.Processes;
 using MotorDArranque.Core.Tools;
 using MotorDArranque.Core.Winget;
+using MotorDArranque.Tui.Cancellation;
 using MotorDArranque.Tui.Logging;
 using MotorDArranque.Tui.Menus;
 using MotorDArranque.Tui.Presentation;
@@ -15,6 +16,7 @@ namespace MotorDArranque.Tui;
 /// screens are wired together.
 /// </summary>
 /// <remarks>
+/// <para>
 /// The TUI is a thin consumer of Core (D0): the only winget implementation it knows is Core's raw-winget
 /// adapter (D0c), child processes go through Core's <see cref="IProcessRunner"/>, and the terminal belongs to
 /// Spectre alone (D0b) — logs go to a file and nothing else writes to the console. The graph lives here
@@ -25,6 +27,12 @@ namespace MotorDArranque.Tui;
 /// only two places that need install provenance); Core stays headless and the tests never touch the registry.
 /// The inventory loader is wired explicitly with the shared <see cref="InventoryViewOptions"/> so the active
 /// radio filter decides each load's catalog lookup scope.
+/// </para>
+/// <para>
+/// The <see cref="OperationCanceller"/> is wired here with the console-backed key probe and interrupt
+/// source; <c>Program.cs</c> attaches it to <see cref="Console.CancelKeyPress"/> once. Resolving the
+/// canceller never touches the console, so the composition tests stay headless.
+/// </para>
 /// </remarks>
 public static class CompositionRoot
 {
@@ -41,6 +49,14 @@ public static class CompositionRoot
         });
 
         services.AddSingleton<IProcessRunner, ProcessRunner>();
+
+        // Cancellation of the running operation (Ctrl+C / "q"): the abstraction seams are registered so
+        // tests can substitute them; the production implementations wrap System.Console lazily.
+        services.AddSingleton<ICancelKeyProbe, ConsoleCancelKeyProbe>();
+        services.AddSingleton<IConsoleInterruptSource, ConsoleInterruptSource>();
+        services.AddSingleton(sp => new OperationCanceller(
+            sp.GetRequiredService<ICancelKeyProbe>(),
+            sp.GetRequiredService<IConsoleInterruptSource>()));
 
         // Registry access is Windows-only; on any other platform the cache still gets the msstore source
         // rule and the adapter runs without ARP markers.
@@ -69,7 +85,8 @@ public static class CompositionRoot
         services.AddSingleton(sp => new InventoryLoader(
             sp.GetRequiredService<ISoftwareTool>(),
             sp.GetRequiredService<ILogger<InventoryLoader>>(),
-            sp.GetRequiredService<InventoryViewOptions>()));
+            sp.GetRequiredService<InventoryViewOptions>(),
+            sp.GetRequiredService<OperationCanceller>()));
         services.AddSingleton<PackageOperations>();
         services.AddSingleton<InventoryFilterScreen>();
         services.AddSingleton<InventoryScreen>();

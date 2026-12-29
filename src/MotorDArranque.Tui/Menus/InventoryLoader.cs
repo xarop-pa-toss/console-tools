@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using MotorDArranque.Core.Results;
 using MotorDArranque.Core.Software;
 using MotorDArranque.Core.Tools;
+using MotorDArranque.Tui.Cancellation;
 using MotorDArranque.Tui.Utils;
 using Spectre.Console;
 
@@ -26,12 +27,25 @@ namespace MotorDArranque.Tui.Menus;
 /// load still returns the complete snapshot, so the view filter stays a presentation concern and the cache
 /// keeps every package.
 /// </para>
+/// <para>
+/// The load runs inside an <see cref="OperationScope"/>: Ctrl+C or "q" cancels it (Core kills the running
+/// winget child and throws <see cref="OperationCanceledException"/>), so no partial snapshot is returned
+/// and the caller writes nothing to the cache. The progress labels carry the cancel hint.
+/// </para>
 /// </remarks>
 public sealed class InventoryLoader(
     ISoftwareTool softwareTool,
     ILogger<InventoryLoader> logger,
-    InventoryViewOptions viewOptions)
+    InventoryViewOptions viewOptions,
+    OperationCanceller canceller)
 {
+    /// <summary>
+    /// Description of the first (indeterminate) progress task: says what is being fetched and that the
+    /// wait can be cancelled.
+    /// </summary>
+    internal static string InitialProgressLabel =>
+        OperationCanceller.WithHint("A obter a lista de programas instalados...");
+
     /// <summary>
     /// Maps the operator's radio filter to the Core inventory request. "Installed by WinGet/Store" narrows the
     /// catalog lookups to the proven packages (<see cref="SoftwareInventoryOptions.ResolveOnlyInstalledByWingetOrStore"/>);
@@ -52,16 +66,22 @@ public sealed class InventoryLoader(
     internal SoftwareInventoryOptions CurrentOptions() => CreateInventoryOptions(viewOptions.Mode);
 
     /// <summary>
-    /// Label for the counted progress task, naming the lookup scope so the wait states what is being checked.
+    /// Label for the counted progress task, naming the lookup scope so the wait states what is being
+    /// checked, and carrying the cancel hint.
     /// </summary>
-    internal static string ProgressLabel(bool scopedLookup, int completed, int total) => scopedLookup
-        ? $"A verificar actualizações dos pacotes instalados por WinGet/Loja... ({completed}/{total})"
-        : $"A verificar actualizações... ({completed}/{total})";
+    internal static string ProgressLabel(bool scopedLookup, int completed, int total)
+    {
+        string label = scopedLookup
+            ? $"A verificar actualizações dos pacotes instalados por WinGet/Loja... ({completed}/{total})"
+            : $"A verificar actualizações... ({completed}/{total})";
+        return OperationCanceller.WithHint(label);
+    }
 
     /// <summary>
     /// Runs <see cref="ISoftwareTool.GetInventoryAsync"/> with available-version resolution enabled, scoped by
     /// the active view filter, and an indeterminate progress task that turns into a counted one once Core
-    /// reports a total (the total is Core's lookup scope, not the export size).
+    /// reports a total (the total is Core's lookup scope, not the export size). Cancellation (Ctrl+C / "q")
+    /// propagates as <see cref="OperationCanceledException"/> and produces no snapshot.
     /// </summary>
     public async Task<OperationResult<SoftwareState>> LoadFullAsync(CancellationToken cancellationToken = default)
     {
@@ -82,13 +102,14 @@ public sealed class InventoryLoader(
             .StartAsync(async context =>
             {
                 ProgressTask task = context.AddTask(
-                    "A obter a lista de programas instalados...",
+                    Markup.Escape(InitialProgressLabel),
                     autoStart: true,
                     maxValue: 1);
                 task.IsIndeterminate = true;
 
                 var progress = new InlineProgress<ToolProgress>(report => ApplyProgress(task, report, scopedLookup));
-                result = await softwareTool.GetInventoryAsync(inventoryOptions, progress, cancellationToken);
+                await using OperationScope scope = canceller.Begin(cancellationToken);
+                result = await softwareTool.GetInventoryAsync(inventoryOptions, progress, scope.Token);
 
                 task.StopTask();
             });
@@ -114,7 +135,7 @@ public sealed class InventoryLoader(
             task.IsIndeterminate = false;
             task.MaxValue = report.Total.Value;
             task.Value = report.Completed ?? task.Value;
-            task.Description = ProgressLabel(scopedLookup, report.Completed ?? 0, report.Total.Value);
+            task.Description = Markup.Escape(ProgressLabel(scopedLookup, report.Completed ?? 0, report.Total.Value));
         }
     }
 }

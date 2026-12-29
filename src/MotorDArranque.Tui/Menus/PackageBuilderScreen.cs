@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using MotorDArranque.Core.Results;
 using MotorDArranque.Core.Software;
 using MotorDArranque.Core.Tools;
+using MotorDArranque.Tui.Cancellation;
 using MotorDArranque.Tui.Presentation;
 using MotorDArranque.Tui.Rendering;
 using MotorDArranque.Tui.Utils;
@@ -21,11 +22,14 @@ namespace MotorDArranque.Tui.Menus;
 /// and dedup rules live in <see cref="PackageBuilder"/>. Installed programs are shown through the same
 /// filter mode the operator chose for the inventory view (installed-by / managed-by WinGet-Loja), so the
 /// builder and the list agree; the updates-only toggle is an inventory-table refinement and is not applied.
+/// Cancelling a load or a search (Ctrl+C / "q" on the live status) returns to the builder menu with the
+/// picks already made intact.
 /// </remarks>
 public sealed class PackageBuilderScreen(
     InventoryLoader loader,
     ISoftwareCatalog catalog,
     InventoryViewOptions viewOptions,
+    OperationCanceller canceller,
     ILogger<PackageBuilderScreen> logger)
 {
     internal enum BuilderStep
@@ -133,7 +137,21 @@ public sealed class PackageBuilderScreen(
 
     private async Task AddInstalledAsync(PackageBuilder builder, CancellationToken cancellationToken)
     {
-        OperationResult<SoftwareState> loaded = await loader.LoadFullAsync(cancellationToken);
+        OperationResult<SoftwareState> loaded;
+        try
+        {
+            loaded = await loader.LoadFullAsync(cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            // Cancelled inventory load: back to the builder menu with the picks already made intact.
+            logger.LogInformation("Package builder: inventory load cancelled by the operator; picks kept.");
+            AnsiConsole.WriteLine();
+            Panels.Info("Carregamento cancelado. O pacote em construção mantém as escolhas já feitas.");
+            AnsiConsole.WriteLine();
+            return;
+        }
+
         if (!loaded.IsSuccess || loaded.Value is null)
         {
             AnsiConsole.WriteLine();
@@ -181,10 +199,20 @@ public sealed class PackageBuilderScreen(
         }
 
         string trimmed = query.Trim();
-        string status = Markup.Escape($"A procurar '{trimmed}' no catálogo...");
-        OperationResult<IReadOnlyList<SoftwareSearchResult>> search = await AnsiConsole.Status()
-            .Spinner(Spinner.Known.Dots)
-            .StartAsync(status, _ => catalog.SearchAsync(trimmed, progress: null, cancellationToken: cancellationToken));
+        OperationResult<IReadOnlyList<SoftwareSearchResult>> search;
+        try
+        {
+            search = await CatalogSearch.RunAsync(catalog, canceller, trimmed, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            // Cancelled search: back to the builder menu with the picks already made intact.
+            logger.LogInformation("Package builder: search '{Query}' cancelled by the operator; picks kept.", trimmed);
+            AnsiConsole.WriteLine();
+            Panels.Info("Pesquisa cancelada. O pacote em construção mantém as escolhas já feitas.");
+            AnsiConsole.WriteLine();
+            return;
+        }
 
         if (!search.IsSuccess || search.Value is null)
         {

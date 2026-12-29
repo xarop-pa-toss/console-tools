@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using MotorDArranque.Core.Results;
 using MotorDArranque.Core.Software;
 using MotorDArranque.Core.Tools;
+using MotorDArranque.Tui.Cancellation;
 using MotorDArranque.Tui.Presentation;
 using MotorDArranque.Tui.Utils;
 using Spectre.Console;
@@ -13,14 +14,29 @@ namespace MotorDArranque.Tui.Menus;
 /// status line shows which package is being processed.
 /// </summary>
 /// <remarks>
-/// Every requested package produces one <see cref="ItemOutcome"/>: a Core failure for one package never
-/// hides the result of the others. The tool is only ever called through <see cref="ISoftwareTool"/> — the
-/// TUI has no winget command line of its own.
+/// <para>
+/// Every requested package that runs to completion produces one <see cref="ItemOutcome"/>: a Core failure
+/// for one package never hides the result of the others. The tool is only ever called through
+/// <see cref="ISoftwareTool"/> — the TUI has no winget command line of its own.
+/// </para>
+/// <para>
+/// The batch runs inside an <see cref="OperationScope"/>: Ctrl+C or "q" cancels it (the status text carries
+/// the cancel hint) and the batch stops between packages — or mid-package, where Core's process runner
+/// kills the child tree. Cancellation keeps the outcomes already produced and returns a
+/// <see cref="PackageBatchResult"/> with <see cref="PackageBatchResult.Cancelled"/> set; the interrupted
+/// package is neither a success nor a failure.
+/// </para>
 /// </remarks>
-public sealed class PackageOperations(ISoftwareTool softwareTool, ILogger<PackageOperations> logger)
+public sealed class PackageOperations(
+    ISoftwareTool softwareTool,
+    OperationCanceller canceller,
+    ILogger<PackageOperations> logger)
 {
-    /// <summary>Executes <paramref name="kind"/> for each request and returns one outcome per request.</summary>
-    public async Task<IReadOnlyList<ItemOutcome>> RunAsync(
+    /// <summary>
+    /// Executes <paramref name="kind"/> for each request and returns the per-item outcomes with the
+    /// requested count and whether the operator cancelled the batch before it finished.
+    /// </summary>
+    public async Task<PackageBatchResult> RunAsync(
         SoftwareOperationKind kind,
         IReadOnlyList<SoftwarePackageRequest> requests,
         CancellationToken cancellationToken = default)
@@ -29,39 +45,119 @@ public sealed class PackageOperations(ISoftwareTool softwareTool, ILogger<Packag
 
         if (requests.Count == 0)
         {
-            return Array.Empty<ItemOutcome>();
+            return PackageBatchResult.Empty;
         }
 
-        var outcomes = new List<ItemOutcome>(requests.Count);
+        PackageBatchResult batch = PackageBatchResult.Empty;
 
         await AnsiConsole.Status()
             .Spinner(Spinner.Known.Dots)
-            .StartAsync($"A {Verb(kind)}...", async context =>
+            .StartAsync(StatusText(kind), async context =>
             {
-                foreach (SoftwarePackageRequest request in requests)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    context.Status = Markup.Escape($"A {Verb(kind)} {request.Id}...");
-
-                    OperationResult<SoftwareOperationResult> result = await SendAsync(kind, request, cancellationToken);
-                    outcomes.Add(ToOutcome(kind, request.Id, result));
-                }
+                await using OperationScope scope = canceller.Begin(cancellationToken);
+                batch = await RunBatchAsync(
+                    kind,
+                    requests,
+                    scope.Token,
+                    request => context.Status = StatusText(kind, request.Id));
             });
 
-        return outcomes;
+        return batch;
     }
 
     /// <summary>
-    /// Builds the flow result for a finished batch: per-item outcomes plus a summary line telling the
-    /// operator how many packages succeeded and how many failed.
+    /// Processes <paramref name="requests"/> in order, stopping at the first cancellation (already
+    /// requested before a package starts, or raised by the tool while a package runs). Outcomes produced
+    /// before the cancellation are kept; the interrupted package gets no outcome.
+    /// </summary>
+    internal async Task<PackageBatchResult> RunBatchAsync(
+        SoftwareOperationKind kind,
+        IReadOnlyList<SoftwarePackageRequest> requests,
+        CancellationToken cancellationToken,
+        Action<SoftwarePackageRequest>? onPackageStarted = null)
+    {
+        var outcomes = new List<ItemOutcome>(requests.Count);
+        bool cancelled = false;
+
+        foreach (SoftwarePackageRequest request in requests)
+        {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                cancelled = true;
+                break;
+            }
+
+            onPackageStarted?.Invoke(request);
+
+            try
+            {
+                OperationResult<SoftwareOperationResult> result = await SendAsync(kind, request, cancellationToken);
+                outcomes.Add(ToOutcome(kind, request.Id, result));
+            }
+            catch (OperationCanceledException)
+            {
+                // The operator cancelled while this package was running: Core killed the child process,
+                // there is no outcome for this package, and the remaining packages are not started.
+                cancelled = true;
+                break;
+            }
+        }
+
+        if (cancelled)
+        {
+            logger.LogInformation(
+                "{Operation} batch cancelled by the operator: {Completed} of {Total} package(s) completed.",
+                kind,
+                outcomes.Count,
+                requests.Count);
+        }
+
+        return new PackageBatchResult
+        {
+            Outcomes = outcomes,
+            Requested = requests.Count,
+            Cancelled = cancelled,
+        };
+    }
+
+    /// <summary>
+    /// Builds the flow result for a batch whose outcomes are already known to be complete (no cancellation).
     /// </summary>
     public static UiResult Summarize(SoftwareOperationKind kind, IReadOnlyList<ItemOutcome> outcomes)
     {
         ArgumentNullException.ThrowIfNull(outcomes);
+        return Summarize(kind, new PackageBatchResult { Outcomes = outcomes, Requested = outcomes.Count });
+    }
 
+    /// <summary>
+    /// Builds the flow result for a batch: per-item outcomes plus a summary line telling the operator how
+    /// many packages succeeded and how many failed. A cancelled batch is covered honestly and is not a
+    /// failure: it reports how many of the requested packages completed and keeps their outcomes, never
+    /// claiming the unprocessed ones succeeded or failed.
+    /// </summary>
+    public static UiResult Summarize(SoftwareOperationKind kind, PackageBatchResult batch)
+    {
+        ArgumentNullException.ThrowIfNull(batch);
+
+        IReadOnlyList<ItemOutcome> outcomes = batch.Outcomes;
         int succeeded = outcomes.Count(outcome => outcome.Succeeded);
         int failed = outcomes.Count - succeeded;
         string action = ActionNoun(kind);
+
+        if (batch.Cancelled)
+        {
+            string message = $"{action} cancelada: {outcomes.Count} de {batch.Requested} pacote(s) concluídos";
+            if (failed > 0)
+            {
+                message += $" ({succeeded} com sucesso, {failed} com falha)";
+            }
+
+            return new UiResult
+            {
+                Information = message + ".",
+                ItemOutcomes = outcomes,
+            };
+        }
 
         if (failed == 0)
         {
@@ -79,6 +175,15 @@ public sealed class PackageOperations(ISoftwareTool softwareTool, ILogger<Packag
             Information = $"{succeeded} de {outcomes.Count} pacote(s) com sucesso.",
             ItemOutcomes = outcomes,
         };
+    }
+
+    /// <summary>Live status text for a batch: escaped for Spectre markup, carrying the cancel hint.</summary>
+    internal static string StatusText(SoftwareOperationKind kind, string? packageId = null)
+    {
+        string text = packageId is null
+            ? $"A {Verb(kind)}..."
+            : $"A {Verb(kind)} {packageId}...";
+        return Markup.Escape(OperationCanceller.WithHint(text));
     }
 
     private Task<OperationResult<SoftwareOperationResult>> SendAsync(
