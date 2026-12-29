@@ -39,6 +39,24 @@ public class InventoryPromptTests
     }
 
     [Fact]
+    public void SelectionPrompt_IdentifiesEachPackageByItsName_NotItsId()
+    {
+        TestConsole console = CreateConsole();
+        var items = new[]
+        {
+            new SoftwareItem { Id = "Git.Git", Name = "Git", InstalledVersion = SoftwareVersion.Parse("2.47.1") },
+        };
+        MultiSelectionPrompt<SoftwareItem> prompt =
+            InventoryScreen.CreateSelectionPrompt(SoftwareOperationKind.Upgrade, items);
+        console.Input.PushKey(ConsoleKey.Escape);
+
+        console.Prompt(prompt);
+
+        Assert.Contains("Git", console.Output);
+        Assert.DoesNotContain("Git.Git", console.Output);
+    }
+
+    [Fact]
     public void ActionPrompt_OffersTheMainMenuBackEntry_AndEscapeReturnsIt()
     {
         TestConsole console = CreateConsole();

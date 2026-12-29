@@ -11,20 +11,28 @@ namespace MotorDArranque.Tui.Menus;
 /// </remarks>
 internal static class ChoiceLabels
 {
-    /// <summary>Installed program: id, installed version and — when an update exists — the available version.</summary>
+    /// <summary>
+    /// Installed program: display name (falling back to the id when no name is known), installed version and —
+    /// when an update exists — the available version.
+    /// </summary>
+    /// <remarks>
+    /// The id is deliberately not part of the label: the operator picks programs to upgrade or uninstall by
+    /// name. Winget's export JSON carries no name, so an export-only item falls back to its id instead of
+    /// rendering a blank row.
+    /// </remarks>
     public static string Installed(SoftwareItem item)
     {
         ArgumentNullException.ThrowIfNull(item);
 
-        string id = Markup.Escape(item.Id);
+        string label = Markup.Escape(string.IsNullOrWhiteSpace(item.Name) ? item.Id : item.Name);
         string installed = Markup.Escape(Tables.VersionText(item.InstalledVersion));
 
         if (item is { UpdateAvailable: true, AvailableVersion: { } available })
         {
-            return $"{id}  [yellow]{installed} → {Markup.Escape(available.Raw)}[/]";
+            return $"{label}  [yellow]{installed} → {Markup.Escape(available.Raw)}[/]";
         }
 
-        return $"{id}  [grey]{installed}[/]";
+        return $"{label}  [grey]{installed}[/]";
     }
 
     /// <summary>Catalog search result: name, id, advertised version and source.</summary>
