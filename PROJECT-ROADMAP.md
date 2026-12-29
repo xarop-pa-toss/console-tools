@@ -205,8 +205,14 @@ not reuse.
 ### Phase 1.5 — Local wrapper UX follow-ups *(operator feedback, 2026-12-28)*
 - Inventory entry grouped/unfolded into: **Load full list (with updates)** and
   **Load last list** (only shown when a cached full snapshot exists); divider lines
-  between menu groups; a **default-on toggle** to list only WinGet + Microsoft Store
-  packages instead of all apps on the machine.
+  between menu groups.
+- **Inventory filters (operator refined 2026-12-29):** radio choice between
+  **Installed by winget/store** (provenance — Microsoft Store source or WinGet
+  install markers; best-effort) and **Managed by winget/store** (source is
+  winget/msstore), plus a **"Has available updates"** toggle. Known constraint:
+  `winget export` only returns winget/msstore-sourced packages and winget does not
+  record install provenance reliably (only some portable/EXE installs leave ARP
+  markers such as `WinGetPackageIdentifier` or `InstallSource` under `\WinGet\`).
 - Operation prompts (Actualizar / Desinstalar) expose a visible way back to the
   list and to the main menu (hint and/or selectable "Voltar").
 - "Pacotes de Programas" builder: create a package by pick-and-choosing installed
