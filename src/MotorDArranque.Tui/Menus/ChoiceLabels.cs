@@ -4,7 +4,9 @@ using Spectre.Console;
 
 namespace MotorDArranque.Tui.Menus;
 
-/// <summary>Prompt labels for software rows, shared by the inventory screen and the package builder.</summary>
+/// <summary>
+/// Prompt labels for software rows, shared by the inventory screen, the package builder and the install flow.
+/// </summary>
 /// <remarks>
 /// Every dynamic value goes through <see cref="Markup.Escape"/>: package ids, names and versions are input
 /// data, and a <c>[</c> in them must render literally instead of being parsed as Spectre markup.
@@ -48,5 +50,24 @@ internal static class ChoiceLabels
             : $"  [grey]{Markup.Escape(result.Source)}[/]";
 
         return $"{name}  [bold]{id}[/]  [grey]{version}[/]{source}";
+    }
+
+    /// <summary>
+    /// Queued install entry (from the install list): package id, requested version ("última" when the
+    /// queue leaves the version open so the adapter installs the latest) and source.
+    /// </summary>
+    public static string QueueEntry(PackageRequirement package)
+    {
+        ArgumentNullException.ThrowIfNull(package);
+
+        string id = Markup.Escape(package.Id);
+        string version = package.Version is { IsKnown: true } known
+            ? Markup.Escape(known.Raw)
+            : "última";
+        string source = string.IsNullOrWhiteSpace(package.Source)
+            ? string.Empty
+            : $"  [grey]{Markup.Escape(package.Source)}[/]";
+
+        return $"[bold]{id}[/]  [grey]{version}[/]{source}";
     }
 }

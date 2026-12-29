@@ -60,6 +60,30 @@ public sealed class PackageBuilder
         return added;
     }
 
+    /// <summary>
+    /// Removes the package with <paramref name="id"/> (case-insensitive, trimmed); returns <c>true</c> when
+    /// it was in the package. The id becomes available for picking again, so the install queue can drop a
+    /// pick and re-add it later without remembering a stale dedup entry.
+    /// </summary>
+    public bool Remove(string id)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return false;
+        }
+
+        string trimmed = id.Trim();
+        int index = _packages.FindIndex(package => string.Equals(package.Id, trimmed, StringComparison.OrdinalIgnoreCase));
+        if (index < 0)
+        {
+            return false;
+        }
+
+        _ids.Remove(_packages[index].Id);
+        _packages.RemoveAt(index);
+        return true;
+    }
+
     /// <summary>Builds the manifest named <paramref name="name"/> from the packages chosen so far.</summary>
     public PackageManifest ToManifest(string name) => new()
     {

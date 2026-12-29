@@ -87,4 +87,27 @@ public class ChoiceLabelsTests
         Assert.Contains("Git.Git", label);
         Assert.Contains("2.48.0", label);
     }
+
+    [Fact]
+    public void QueueEntry_ShowsTheIdAndLatestVersion_WhenNoVersionIsPinned()
+    {
+        string label = ChoiceLabels.QueueEntry(new PackageRequirement { Id = "Git.Git", Source = "winget" });
+
+        Assert.Contains("Git.Git", label);
+        Assert.Contains("última", label);
+        Assert.Contains("winget", label);
+    }
+
+    [Fact]
+    public void QueueEntry_EscapesMarkupCharactersInTheId_AndShowsAPinnedVersion()
+    {
+        string label = ChoiceLabels.QueueEntry(new PackageRequirement
+        {
+            Id = "Evil.[red]Id",
+            Version = SoftwareVersion.Parse("2.48.0"),
+        });
+
+        Assert.Contains("Evil.[[red]]Id", label);
+        Assert.Contains("2.48.0", label);
+    }
 }

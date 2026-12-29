@@ -66,6 +66,19 @@ public class CompositionRootTests
     }
 
     [Fact]
+    public void AddMotorDArranque_ResolvesTheInstallFlowWithTheCatalogAndTheSharedCanceller()
+    {
+        using ServiceProvider provider = Build();
+
+        // InstallScreen takes ISoftwareCatalog + PackageOperations + OperationCanceller: resolving it with
+        // ValidateOnBuild proves the search-backed install flow is wired, not the old id prompt.
+        InstallScreen screen = provider.GetRequiredService<InstallScreen>();
+        Assert.Same(screen, provider.GetRequiredService<InstallScreen>());
+        Assert.NotNull(provider.GetRequiredService<ISoftwareCatalog>());
+        Assert.NotNull(provider.GetRequiredService<OperationCanceller>());
+    }
+
+    [Fact]
     public void AddMotorDArranque_WiresTheInventoryLoaderToTheSharedViewOptions()
     {
         using ServiceProvider provider = Build();

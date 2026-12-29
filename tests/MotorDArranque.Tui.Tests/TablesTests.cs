@@ -252,6 +252,17 @@ public class TablesTests
     }
 
     [Fact]
+    public void PackageDraft_WithACustomTitle_UsesItWithTheCount()
+    {
+        var packages = new[] { new PackageRequirement { Id = "Git.Git", Source = "winget" } };
+        TestConsole console = CreateConsole();
+
+        console.Write(Tables.PackageDraft(packages, "Programas a instalar"));
+
+        Assert.Contains("Programas a instalar (1)", console.Output);
+    }
+
+    [Fact]
     public void Timestamp_FormatsTheLocalTimeOfTheSnapshot()
     {
         TimeZoneInfo zone = TimeZoneInfo.Local;

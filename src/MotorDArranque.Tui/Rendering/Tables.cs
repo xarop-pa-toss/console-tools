@@ -64,15 +64,19 @@ public static class Tables
         return table;
     }
 
-    /// <summary>Draft package table: the packages picked so far by the package builder.</summary>
-    public static Table PackageDraft(IReadOnlyList<PackageRequirement> packages)
+    /// <summary>
+    /// Draft package table: the packages picked so far, in pick order. <paramref name="title"/> names the
+    /// caller's context (the package builder's draft, or the install flow's queue); the count rides the
+    /// title.
+    /// </summary>
+    public static Table PackageDraft(IReadOnlyList<PackageRequirement> packages, string title = "Pacote em construção")
     {
         ArgumentNullException.ThrowIfNull(packages);
 
         var table = new Table()
             .Border(TableBorder.Rounded)
             .BorderColor(Color.Purple)
-            .Title(new TableTitle($"Pacote em construção ({packages.Count})", Styles.Accent));
+            .Title(new TableTitle($"{title} ({packages.Count})", Styles.Accent));
 
         table.AddColumn(new TableColumn("Id"));
         table.AddColumn(new TableColumn("Versão"));

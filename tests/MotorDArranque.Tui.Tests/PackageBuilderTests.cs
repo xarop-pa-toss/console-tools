@@ -102,6 +102,30 @@ public class PackageBuilderTests
     }
 
     [Fact]
+    public void Remove_DropsThePickCaseInsensitively_AndFreesTheIdForAPickingAgain()
+    {
+        var builder = new PackageBuilder();
+        builder.AddSearchResults([Found("Git.Git"), Found("7zip.7zip")]);
+
+        Assert.True(builder.Remove("  git.git  "));
+
+        Assert.Equal("7zip.7zip", Assert.Single(builder.Packages).Id);
+        Assert.False(builder.Remove("Git.Git"));
+        Assert.Equal(1, builder.AddSearchResults([Found("GIT.GIT")]));
+    }
+
+    [Fact]
+    public void Remove_BlankOrUnknownId_ReturnsFalseAndKeepsThePackage()
+    {
+        var builder = new PackageBuilder();
+        builder.AddSearchResults([Found("Git.Git")]);
+
+        Assert.False(builder.Remove("   "));
+        Assert.False(builder.Remove("Unknown.Pkg"));
+        Assert.Single(builder.Packages);
+    }
+
+    [Fact]
     public void ToManifest_CarriesTheNameAndASnapshotOfThePickedPackages()
     {
         var builder = new PackageBuilder();
