@@ -249,6 +249,135 @@ public class WingetSoftwareToolTests
         });
     }
 
+    // ---------------------------------------------------------------- lookup scope (proven packages only)
+
+    private sealed class FixedMarkerSource(params WingetInstallMarker[] markers) : IWingetInstallMarkerSource
+    {
+        public int ReadCount { get; private set; }
+
+        public IReadOnlyList<WingetInstallMarker> ReadMarkers()
+        {
+            ReadCount++;
+            return markers;
+        }
+    }
+
+    [Fact]
+    public async Task GetInventory_ScopedToInstalledByWingetOrStore_LooksUpOnlyTheProvenPackages()
+    {
+        using var temp = new TempDirectory();
+        var runner = MultiSourceRunner(MultiSourceExportJson);
+        // Only Git.Git carries an ARP marker; Store.App is proven by its msstore source. 7zip.7zip and
+        // Other.App are not proven, so they stay out of the lookup scope.
+        var markers = new FixedMarkerSource(new WingetInstallMarker { PackageIdentifier = "Git.Git" });
+        var tool = new WingetSoftwareTool(runner, new WingetOptions { TempDirectory = temp.Path }, markers);
+        var progress = new CollectingProgress<ToolProgress>();
+
+        var result = await tool.GetInventoryAsync(
+            new SoftwareInventoryOptions
+            {
+                ResolveOnlyInstalledByWingetOrStore = true,
+                MaxDegreeOfParallelism = 1,
+            },
+            progress);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(4, result.Value!.Items.Count);
+
+        // Provenance is scanned once, before the lookups, and the scope reuses that scan (no second pass).
+        Assert.Equal(1, markers.ReadCount);
+
+        // The snapshot is still complete; only the catalog lookups are narrowed.
+        List<string> shownIds = runner.Requests
+            .Where(request => WingetFake.IsVerb(request, "show"))
+            .Select(request => WingetFake.GetArgumentValue(request, "--id")!)
+            .OrderBy(id => id, StringComparer.Ordinal)
+            .ToList();
+        Assert.Equal(new[] { "Git.Git", "Store.App" }, shownIds);
+        Assert.Equal(3, runner.Requests.Count); // one export plus two show lookups
+
+        SoftwareItem git = Assert.Single(result.Value.Items, item => item.Id == "Git.Git");
+        Assert.Equal("2.0", git.AvailableVersion!.Raw);
+        Assert.Equal("Git.Git", git.Name);
+        Assert.True(git.InstalledByWingetOrStore);
+
+        SoftwareItem store = Assert.Single(result.Value.Items, item => item.Id == "Store.App");
+        Assert.Equal("2.0", store.AvailableVersion!.Raw);
+        Assert.True(store.InstalledByWingetOrStore);
+
+        foreach (string unprovenId in new[] { "7zip.7zip", "Other.App" })
+        {
+            SoftwareItem skipped = Assert.Single(result.Value.Items, item => item.Id == unprovenId);
+            Assert.Null(skipped.AvailableVersion);
+            Assert.Equal(string.Empty, skipped.Name);
+            Assert.False(skipped.InstalledByWingetOrStore);
+            Assert.False(skipped.UpdateAvailable);
+            Assert.NotNull(skipped.InstalledVersion);
+        }
+
+        // The counted progress total is the lookup scope, not the export size: two lookups of two packages.
+        IReadOnlyList<ToolProgress> lookups = progress.Values
+            .Where(item => item.PackageId is not null)
+            .ToList();
+        Assert.Equal(2, lookups.Count);
+        Assert.All(lookups, item => Assert.Equal(2, item.Total));
+        Assert.Equal(2, lookups.Max(item => item.Completed ?? 0));
+        Assert.DoesNotContain(progress.Values, item => item.PackageId is "7zip.7zip" or "Other.App");
+    }
+
+    [Fact]
+    public async Task GetInventory_DefaultOptions_StillLookUpEveryExportedPackage()
+    {
+        using var temp = new TempDirectory();
+        var runner = MultiSourceRunner(MultiSourceExportJson);
+        var markers = new FixedMarkerSource(new WingetInstallMarker { PackageIdentifier = "Git.Git" });
+        var tool = new WingetSoftwareTool(runner, new WingetOptions { TempDirectory = temp.Path }, markers);
+
+        var result = await tool.GetInventoryAsync();
+
+        // The scope is opt-in: the default request resolves every exported package, as before.
+        Assert.False(new SoftwareInventoryOptions().ResolveOnlyInstalledByWingetOrStore);
+        Assert.True(result.IsSuccess);
+        Assert.Equal(
+            new[] { "7zip.7zip", "Git.Git", "Other.App", "Store.App" },
+            runner.Requests
+                .Where(request => WingetFake.IsVerb(request, "show"))
+                .Select(request => WingetFake.GetArgumentValue(request, "--id")!)
+                .OrderBy(id => id, StringComparer.Ordinal));
+        Assert.Equal(5, runner.Requests.Count); // one export plus four show lookups
+        Assert.All(result.Value!.Items, item => Assert.NotNull(item.AvailableVersion));
+    }
+
+    [Fact]
+    public async Task GetInventory_ScopedWithNoProvenPackage_SkipsEveryLookupAndStillSucceeds()
+    {
+        using var temp = new TempDirectory();
+        // ExportOnlyRunner throws if anything but the export runs: a single show lookup would fail the test.
+        var runner = ExportOnlyRunner(ExportJson);
+        var tool = new WingetSoftwareTool(
+            runner,
+            new WingetOptions { TempDirectory = temp.Path },
+            new FixedMarkerSource());
+        var progress = new CollectingProgress<ToolProgress>();
+
+        var result = await tool.GetInventoryAsync(
+            new SoftwareInventoryOptions { ResolveOnlyInstalledByWingetOrStore = true },
+            progress);
+
+        Assert.True(result.IsSuccess);
+        Assert.Single(runner.Requests);
+        Assert.True(WingetFake.IsVerb(runner.Requests[0], "export"));
+        Assert.Equal(2, result.Value!.Items.Count);
+        Assert.All(result.Value!.Items, item =>
+        {
+            Assert.Null(item.AvailableVersion);
+            Assert.Equal(string.Empty, item.Name);
+            Assert.True(item.IsInstalled);
+            Assert.False(item.UpdateAvailable);
+        });
+        Assert.Contains(progress.Values, item => item.Message.Contains("skipped", StringComparison.OrdinalIgnoreCase));
+    }
+
     [Fact]
     public async Task GetInventory_WhenShowFails_LeavesItemUnresolvedAndInventorySucceeds()
     {

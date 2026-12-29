@@ -57,13 +57,18 @@ public sealed class WingetSoftwareTool : ISoftwareTool, ISoftwareCatalog
     /// Captures the installed software: runs <c>winget export</c>, drops sources not listed in
     /// <see cref="SoftwareInventoryOptions.Sources"/> (when that allow-list is set), stamps the best-effort
     /// install provenance (<see cref="SoftwareItem.InstalledByWingetOrStore"/>), then resolves each remaining
-    /// package's display name and available version from the catalog when
-    /// <see cref="SoftwareInventoryOptions.ResolveAvailableVersions"/> is enabled.
+    /// in-scope package's display name and available version from the catalog when
+    /// <see cref="SoftwareInventoryOptions.ResolveAvailableVersions"/> is enabled. Packages outside the lookup
+    /// scope (<see cref="SoftwareInventoryOptions.ResolveOnlyInstalledByWingetOrStore"/>) are returned as
+    /// exported: no available version, no name, no <c>winget show</c> call.
     /// </summary>
     /// <remarks>
     /// The provenance markers are read once per inventory (never per package, and never a winget call), so the
     /// scan does not add winget work; see <see cref="WingetInstallProvenance"/> for the matching rules and the
-    /// best-effort caveat.
+    /// best-effort caveat. The scan runs <em>before</em> the catalog lookups, which is what lets
+    /// <see cref="SoftwareInventoryOptions.ResolveOnlyInstalledByWingetOrStore"/> scope them to the proven
+    /// packages without a second pass, and lets the lookups' <c>item with { ... }</c> copies carry the flag
+    /// forward unchanged.
     /// </remarks>
     public async Task<OperationResult<SoftwareState>> GetInventoryAsync(
         SoftwareInventoryOptions? options = null,
@@ -594,17 +599,34 @@ public sealed class WingetSoftwareTool : ISoftwareTool, ISoftwareCatalog
         IProgress<ToolProgress>? progress,
         CancellationToken cancellationToken)
     {
-        int maxDegreeOfParallelism = Math.Clamp(options.MaxDegreeOfParallelism, 1, 32);
-        using var gate = new SemaphoreSlim(maxDegreeOfParallelism, maxDegreeOfParallelism);
-        var results = new SoftwareItem[items.Count];
-        int completed = 0;
-        int total = items.Count;
-
-        var tasks = new Task[items.Count];
+        // Packages outside the lookup scope are carried into the result untouched: same exported item, so
+        // AvailableVersion stays null and the provenance flag is preserved. No winget show call for them.
+        SoftwareItem[] results = items.ToArray();
+        List<int> inScope = [];
         for (int i = 0; i < items.Count; i++)
         {
-            int index = i;
-            SoftwareItem item = items[i];
+            if (IsInLookupScope(items[i], options))
+            {
+                inScope.Add(i);
+            }
+        }
+
+        if (inScope.Count == 0)
+        {
+            Report(progress, new ToolProgress { Message = "Available-version lookups skipped: no package is in scope." });
+            return results;
+        }
+
+        int maxDegreeOfParallelism = Math.Clamp(options.MaxDegreeOfParallelism, 1, 32);
+        using var gate = new SemaphoreSlim(maxDegreeOfParallelism, maxDegreeOfParallelism);
+        int completed = 0;
+        int total = inScope.Count;
+
+        var tasks = new Task[inScope.Count];
+        for (int i = 0; i < inScope.Count; i++)
+        {
+            int index = inScope[i];
+            SoftwareItem item = items[index];
             tasks[i] = ResolveAsync(index, item);
         }
 
@@ -637,6 +659,14 @@ public sealed class WingetSoftwareTool : ISoftwareTool, ISoftwareCatalog
             }
         }
     }
+
+    /// <summary>
+    /// True when <paramref name="item"/> may be looked up in the catalog: the scope is unrestricted (the
+    /// default) or the package is proven to have been installed by WinGet or the Store. The provenance flag is
+    /// already stamped when this runs (one marker scan before the lookups), so the decision costs nothing.
+    /// </summary>
+    private static bool IsInLookupScope(SoftwareItem item, SoftwareInventoryOptions options)
+        => !options.ResolveOnlyInstalledByWingetOrStore || item.InstalledByWingetOrStore;
 
     private async Task<SoftwareItem> ResolveOneAsync(SoftwareItem item, CancellationToken cancellationToken)
     {
