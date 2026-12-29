@@ -39,7 +39,9 @@ public enum InventoryLoadSource
 /// <para>
 /// Once loaded, the screen loops on the rendered list: the action prompt exposes "Voltar ao menu principal"
 /// (and Esc) and the selection prompt states on-prompt that Esc returns to the list — both back paths keep
-/// the snapshot already in memory, so going back never triggers another winget run.
+/// the snapshot already in memory, so going back never triggers another winget run. The "Actualizar"
+/// checklist offers only packages with an available update; "Desinstalar" offers the whole filtered list
+/// (see <see cref="SelectionCandidates"/>).
 /// </para>
 /// <para>
 /// A load scoped by the active filter (<see cref="InventoryLoader"/>) leaves the out-of-scope packages
@@ -127,9 +129,26 @@ public sealed class InventoryScreen(
 
             SoftwareOperationKind kind = ToKind(action);
 
+            // Never open an empty prompt: "Actualizar" only offers packages with an available update, so a
+            // list with no updates has nothing to check and is reported instead of rendering a blank
+            // checklist. "Desinstalar" keeps the whole filtered list, so it can only be empty when the
+            // filter hid everything (already handled above, before the loop).
+            IReadOnlyList<SoftwareItem> candidates = SelectionCandidates(items, kind);
+            if (candidates.Count == 0)
+            {
+                logger.LogInformation(
+                    "Inventory: {Kind} has no candidates in the current list ({Mode}, updates only {UpdatesOnly}).",
+                    kind,
+                    mode,
+                    updatesOnly ? "on" : "off");
+                return UiResult.Ok(kind == SoftwareOperationKind.Upgrade
+                    ? $"Não há actualizações disponíveis nesta lista ({InventoryFilter.Summary(viewOptions)})."
+                    : $"Não há pacotes para desinstalar nesta lista ({InventoryFilter.Summary(viewOptions)}).");
+            }
+
             // An empty result means the operator left the prompt with Esc ("voltar à lista") or confirmed
             // nothing: both go back to the list instead of closing the flow.
-            List<SoftwareItem> selected = AnsiConsole.Prompt(CreateSelectionPrompt(kind, items));
+            List<SoftwareItem> selected = AnsiConsole.Prompt(CreateSelectionPrompt(kind, candidates));
             if (selected.Count == 0)
             {
                 logger.LogInformation("Inventory: {Kind} returned to the list without a selection.", kind);
@@ -200,6 +219,8 @@ public sealed class InventoryScreen(
     /// <summary>
     /// Builds the multi-select prompt. Esc is wired to "no selection", which the caller treats as "voltar à
     /// lista": the way back is written on the prompt itself rather than left for the operator to discover.
+    /// The offered packages are narrowed by <see cref="SelectionCandidates"/>, so an "Actualizar" checklist
+    /// can never list a package that has no available update.
     /// </summary>
     internal static MultiSelectionPrompt<SoftwareItem> CreateSelectionPrompt(
         SoftwareOperationKind kind,
@@ -213,12 +234,31 @@ public sealed class InventoryScreen(
             .PageSize(25)
             .UseConverter(ChoiceLabels.Installed)
             .HighlightStyle(Styles.Highlight)
-            .AddChoices(items)
+            .AddChoices(SelectionCandidates(items, kind))
             .AddCancelResult(new List<SoftwareItem>());
 
         prompt.InstructionsText = "[grey]Espaço = marcar/desmarcar · Enter = confirmar · Esc = voltar à lista[/]";
 
         return prompt;
+    }
+
+    /// <summary>
+    /// The packages a selection prompt may offer for <paramref name="kind"/>: <b>Actualizar</b> lists only the
+    /// packages with an available update (<see cref="SoftwareItem.UpdateAvailable"/>), because a package with
+    /// nothing to upgrade only produces a failing winget run; <b>Desinstalar</b> keeps every package of the
+    /// filtered list — any installed package can be removed. Applied on top of the active view filter (the
+    /// caller passes the already-filtered list) and again at the prompt boundary, so no caller can put a
+    /// non-updatable package into the upgrade checklist.
+    /// </summary>
+    internal static IReadOnlyList<SoftwareItem> SelectionCandidates(
+        IReadOnlyList<SoftwareItem> items,
+        SoftwareOperationKind kind)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+
+        return kind == SoftwareOperationKind.Upgrade
+            ? items.Where(item => item.UpdateAvailable).ToList()
+            : items;
     }
 
     private async Task<OperationResult<SoftwareState>> LoadFullAsync(CancellationToken cancellationToken)
