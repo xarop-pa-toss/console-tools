@@ -22,12 +22,26 @@ public sealed class WingetSoftwareTool : ISoftwareTool, ISoftwareCatalog
 
     private readonly IProcessRunner _runner;
     private readonly WingetOptions _options;
+    private readonly IWingetInstallMarkerSource? _installMarkers;
     private readonly object _progressGate = new();
 
-    public WingetSoftwareTool(IProcessRunner runner, WingetOptions? options = null)
+    /// <summary>
+    /// Creates the tool over <paramref name="runner"/>.
+    /// </summary>
+    /// <param name="installMarkers">
+    /// Source of WinGet install-provenance markers read once per inventory to fill
+    /// <see cref="SoftwareItem.InstalledByWingetOrStore"/> (production: <see cref="WindowsRegistryInstallMarkerSource"/>,
+    /// registered by the composition root). <c>null</c> means no ARP markers are consulted, so provenance then
+    /// reflects only the <c>msstore</c> source. Tests pass a fake source so the real registry is never read.
+    /// </param>
+    public WingetSoftwareTool(
+        IProcessRunner runner,
+        WingetOptions? options = null,
+        IWingetInstallMarkerSource? installMarkers = null)
     {
         _runner = runner ?? throw new ArgumentNullException(nameof(runner));
         _options = options ?? new WingetOptions();
+        _installMarkers = installMarkers;
     }
 
     public ToolDescriptor Descriptor { get; } = new()
@@ -41,10 +55,16 @@ public sealed class WingetSoftwareTool : ISoftwareTool, ISoftwareCatalog
 
     /// <summary>
     /// Captures the installed software: runs <c>winget export</c>, drops sources not listed in
-    /// <see cref="SoftwareInventoryOptions.Sources"/> (when that allow-list is set), then resolves each
-    /// remaining package's display name and available version from the catalog when
+    /// <see cref="SoftwareInventoryOptions.Sources"/> (when that allow-list is set), stamps the best-effort
+    /// install provenance (<see cref="SoftwareItem.InstalledByWingetOrStore"/>), then resolves each remaining
+    /// package's display name and available version from the catalog when
     /// <see cref="SoftwareInventoryOptions.ResolveAvailableVersions"/> is enabled.
     /// </summary>
+    /// <remarks>
+    /// The provenance markers are read once per inventory (never per package, and never a winget call), so the
+    /// scan does not add winget work; see <see cref="WingetInstallProvenance"/> for the matching rules and the
+    /// best-effort caveat.
+    /// </remarks>
     public async Task<OperationResult<SoftwareState>> GetInventoryAsync(
         SoftwareInventoryOptions? options = null,
         IProgress<ToolProgress>? progress = null,
@@ -63,6 +83,15 @@ public sealed class WingetSoftwareTool : ISoftwareTool, ISoftwareCatalog
 
         // Filter before the catalog lookups: an excluded source must not cost a winget show call.
         IReadOnlyList<SoftwareItem> items = FilterBySource(exported.Value!, options.Sources);
+
+        // Provenance is stamped from one marker scan of the ARP registry keys (no winget call); it runs after
+        // the source filter so excluded packages never cost marker matching, and before the catalog lookups
+        // because those return `item with { ... }` copies that carry the flag forward unchanged.
+        if (items.Count > 0)
+        {
+            items = WingetInstallProvenance.Apply(items, _installMarkers?.ReadMarkers() ?? Array.Empty<WingetInstallMarker>());
+        }
+
         if (options.ResolveAvailableVersions && items.Count > 0)
         {
             items = await ResolveAvailableVersionsAsync(items, options, progress, cancellationToken)

@@ -22,9 +22,10 @@ public sealed record SoftwareInventoryOptions
     /// case-insensitive and blank entries are ignored.
     /// </summary>
     /// <remarks>
-    /// The TUI deliberately leaves this unset: it loads and caches the full snapshot and applies the
-    /// "WinGet + Microsoft Store only" view in the presentation layer, so toggling that view never needs a
-    /// new winget run. This option is for callers (controller, agent) that only care about some sources.
+    /// The TUI deliberately leaves this unset: it loads and caches the full snapshot and applies its
+    /// presentation-side view filters (installed-by / managed-by WinGet-Loja, has-updates) there, so changing
+    /// the filter never needs a new winget run. This option is for callers (controller, agent) that only care
+    /// about some sources.
     /// </remarks>
     public IReadOnlyList<string>? Sources { get; init; }
 }

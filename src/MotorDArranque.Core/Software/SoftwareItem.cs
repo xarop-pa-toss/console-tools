@@ -29,6 +29,18 @@ public sealed record SoftwareItem
     /// <summary>Source name (for winget, e.g. <c>winget</c> or <c>msstore</c>); empty when unknown.</summary>
     public string Source { get; init; } = string.Empty;
 
+    /// <summary>
+    /// Best-effort install provenance: <c>true</c> when the package is known to have been installed by WinGet or
+    /// the Microsoft Store — the source is <c>msstore</c>, or a Windows Add/Remove Programs entry carries a
+    /// WinGet install marker for this package id (see <c>WingetInstallProvenance</c>).
+    /// </summary>
+    /// <remarks>
+    /// WinGet does not record install provenance reliably: only some portable and EXE installers leave ARP
+    /// markers, so <c>false</c> means "not proven", not "not installed by WinGet". Defaults to <c>false</c> so
+    /// snapshots written before this field existed deserialize cleanly.
+    /// </remarks>
+    public bool InstalledByWingetOrStore { get; init; }
+
     /// <summary>True when an installed version is present (even if it is <see cref="SoftwareVersion.Unknown"/>).</summary>
     [JsonIgnore]
     public bool IsInstalled => InstalledVersion is not null;
