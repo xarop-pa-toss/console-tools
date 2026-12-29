@@ -52,4 +52,20 @@ public class CompositionRootTests
         Assert.Equal(InventoryFilterMode.InstalledByWingetOrStore, options.Mode);
         Assert.False(options.HasAvailableUpdatesOnly);
     }
+
+    [Fact]
+    public void AddMotorDArranque_WiresTheInventoryLoaderToTheSharedViewOptions()
+    {
+        using ServiceProvider provider = Build();
+        InventoryLoader loader = provider.GetRequiredService<InventoryLoader>();
+        InventoryViewOptions options = provider.GetRequiredService<InventoryViewOptions>();
+
+        // The default radio mode scopes the lookups to the packages proven installed by WinGet/Store.
+        Assert.True(loader.CurrentOptions().ResolveOnlyInstalledByWingetOrStore);
+
+        // Flipping the shared options (the filters dialog does this in place) changes the next load's scope.
+        options.Mode = InventoryFilterMode.ManagedByWingetOrStore;
+
+        Assert.False(loader.CurrentOptions().ResolveOnlyInstalledByWingetOrStore);
+    }
 }

@@ -27,6 +27,7 @@ public enum InventoryLoadSource
 /// as a Spectre table, then let the operator upgrade or uninstall a selection.
 /// </summary>
 /// <remarks>
+/// <para>
 /// Everything happens inside this one flow — there is no recursion back into the inventory from an
 /// operations menu, which is what the old <c>ListagemProgramas</c>/<c>ProgOpsMenu</c> pair did. The flow
 /// returns a single <see cref="UiResult"/>; the main menu renders it once. A full load stores the snapshot
@@ -34,9 +35,18 @@ public enum InventoryLoadSource
 /// or managed by WinGet/Store — plus the updates-only toggle) is applied here, at presentation time, so
 /// changing it or re-opening the cached list never reloads. The active filter is always stated in the table
 /// caption, the footer, the log line and the empty-result message.
+/// </para>
+/// <para>
 /// Once loaded, the screen loops on the rendered list: the action prompt exposes "Voltar ao menu principal"
 /// (and Esc) and the selection prompt states on-prompt that Esc returns to the list — both back paths keep
 /// the snapshot already in memory, so going back never triggers another winget run.
+/// </para>
+/// <para>
+/// A load scoped by the active filter (<see cref="InventoryLoader"/>) leaves the out-of-scope packages
+/// without an available version, and the cached "last list" keeps that state. Those rows render neutral and
+/// unpromising — never as up to date — and <see cref="InventoryCoverage"/> states in the footer how many of
+/// the shown packages were actually checked.
+/// </para>
 /// </remarks>
 public sealed class InventoryScreen(
     InventoryLoader loader,
@@ -76,13 +86,15 @@ public sealed class InventoryScreen(
         int hidden = filtered.Hidden;
 
         logger.LogInformation(
-            "Inventory: {Shown} of {Total} package(s) shown ({Hidden} hidden; filter: {Mode}, updates only {UpdatesOnly}; {Updates} with an update available; snapshot {CapturedAt:o}).",
+            "Inventory: {Shown} of {Total} package(s) shown ({Hidden} hidden; filter: {Mode}, updates only {UpdatesOnly}; {Updates} with an update available; {Resolved} with a verified available version; source {Source}; snapshot {CapturedAt:o}).",
             items.Count,
             total,
             hidden,
             mode,
             updatesOnly ? "on" : "off",
             items.Count(item => item.UpdateAvailable),
+            InventoryCoverage.ResolvedCount(items),
+            source,
             state.CapturedAt);
 
         if (items.Count == 0)
@@ -147,7 +159,22 @@ public sealed class InventoryScreen(
             $"[grey]Filtro activo: {Markup.Escape(InventoryFilter.Summary(viewOptions))} — " +
             $"{hidden} de {total} pacote(s) oculto(s). Altere os filtros no menu principal.[/]");
 
-        AnsiConsole.MarkupLine($"[grey]Lista obtida em {Markup.Escape(Tables.Timestamp(state.CapturedAt))}.[/]");
+        // The coverage summary rides the timestamp line: one short line, and it is the same for a fresh load
+        // and for the cached "last list" because it is derived from the snapshot itself.
+        string coverageSummary = InventoryCoverage.Summary(items) is { } summary
+            ? $" · {summary}"
+            : string.Empty;
+        AnsiConsole.MarkupLine(
+            $"[grey]Lista obtida em {Markup.Escape(Tables.Timestamp(state.CapturedAt) + coverageSummary)}.[/]");
+
+        // Only shown when some package on screen has no verified available version (out of the lookup scope,
+        // or the lookup failed): those rows stay neutral in the Disponível colour and must not be read as
+        // up to date.
+        if (InventoryCoverage.FooterNote(items) is { } coverage)
+        {
+            AnsiConsole.MarkupLine($"[grey]{Markup.Escape(coverage)}[/]");
+        }
+
         AnsiConsole.WriteLine();
     }
 

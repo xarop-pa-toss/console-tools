@@ -12,20 +12,69 @@ namespace MotorDArranque.Tui.Menus;
 /// the packages being resolved.
 /// </summary>
 /// <remarks>
+/// <para>
 /// Extracted from <see cref="InventoryScreen"/> so the inventory screen and the package builder share one
 /// load path. Core stays headless (D0a): it reports <see cref="ToolProgress"/>; rendering that progress is
 /// this class's job, and Core's tool-oriented English message is only logged — the TUI owns the wording
 /// (D0b).
+/// </para>
+/// <para>
+/// The operator's active radio filter decides how much catalog work the load does (see
+/// <see cref="CreateInventoryOptions"/>): "installed by WinGet/Store" resolves available versions only for
+/// the packages proven to be installed by WinGet/Store — the same set that view then shows — instead of
+/// every exported package, which is what made a 9-package view pay for ~116 <c>winget show</c> calls. The
+/// load still returns the complete snapshot, so the view filter stays a presentation concern and the cache
+/// keeps every package.
+/// </para>
 /// </remarks>
-public sealed class InventoryLoader(ISoftwareTool softwareTool, ILogger<InventoryLoader> logger)
+public sealed class InventoryLoader(
+    ISoftwareTool softwareTool,
+    ILogger<InventoryLoader> logger,
+    InventoryViewOptions viewOptions)
 {
     /// <summary>
-    /// Runs <see cref="ISoftwareTool.GetInventoryAsync"/> with available-version resolution enabled and an
-    /// indeterminate progress task that turns into a counted one once Core reports a total.
+    /// Maps the operator's radio filter to the Core inventory request. "Installed by WinGet/Store" narrows the
+    /// catalog lookups to the proven packages (<see cref="SoftwareInventoryOptions.ResolveOnlyInstalledByWingetOrStore"/>);
+    /// "Managed by WinGet/Store" resolves every exported package, exactly as before. The "só com actualizações
+    /// disponíveis" toggle never changes the scope: the available versions are what tell us an update exists.
+    /// </summary>
+    internal static SoftwareInventoryOptions CreateInventoryOptions(InventoryFilterMode mode) => new()
+    {
+        ResolveAvailableVersions = true,
+        ResolveOnlyInstalledByWingetOrStore = mode == InventoryFilterMode.InstalledByWingetOrStore,
+    };
+
+    /// <summary>
+    /// The Core request for the filter that is active right now: reads the shared per-session
+    /// <see cref="InventoryViewOptions"/> on every call, so the operator's latest radio choice decides the
+    /// lookup scope of the next load.
+    /// </summary>
+    internal SoftwareInventoryOptions CurrentOptions() => CreateInventoryOptions(viewOptions.Mode);
+
+    /// <summary>
+    /// Label for the counted progress task, naming the lookup scope so the wait states what is being checked.
+    /// </summary>
+    internal static string ProgressLabel(bool scopedLookup, int completed, int total) => scopedLookup
+        ? $"A verificar actualizações dos pacotes instalados por WinGet/Loja... ({completed}/{total})"
+        : $"A verificar actualizações... ({completed}/{total})";
+
+    /// <summary>
+    /// Runs <see cref="ISoftwareTool.GetInventoryAsync"/> with available-version resolution enabled, scoped by
+    /// the active view filter, and an indeterminate progress task that turns into a counted one once Core
+    /// reports a total (the total is Core's lookup scope, not the export size).
     /// </summary>
     public async Task<OperationResult<SoftwareState>> LoadFullAsync(CancellationToken cancellationToken = default)
     {
+        // Read the mode once per load: the radio can change while the operator sits in the menu, and the
+        // request must reflect the filter the list will be shown with.
+        SoftwareInventoryOptions inventoryOptions = CurrentOptions();
+        bool scopedLookup = inventoryOptions.ResolveOnlyInstalledByWingetOrStore;
         OperationResult<SoftwareState>? result = null;
+
+        logger.LogInformation(
+            "Inventory: loading with lookup scope {Scope} (mode {Mode}).",
+            scopedLookup ? "installed by WinGet/Store only" : "every exported package",
+            viewOptions.Mode);
 
         await AnsiConsole.Progress()
             .AutoClear(false)
@@ -38,11 +87,8 @@ public sealed class InventoryLoader(ISoftwareTool softwareTool, ILogger<Inventor
                     maxValue: 1);
                 task.IsIndeterminate = true;
 
-                var progress = new InlineProgress<ToolProgress>(report => ApplyProgress(task, report));
-                result = await softwareTool.GetInventoryAsync(
-                    new SoftwareInventoryOptions { ResolveAvailableVersions = true },
-                    progress,
-                    cancellationToken);
+                var progress = new InlineProgress<ToolProgress>(report => ApplyProgress(task, report, scopedLookup));
+                result = await softwareTool.GetInventoryAsync(inventoryOptions, progress, cancellationToken);
 
                 task.StopTask();
             });
@@ -52,7 +98,7 @@ public sealed class InventoryLoader(ISoftwareTool softwareTool, ILogger<Inventor
             "The inventory request did not produce a result.");
     }
 
-    private void ApplyProgress(ProgressTask task, ToolProgress report)
+    private void ApplyProgress(ProgressTask task, ToolProgress report, bool scopedLookup)
     {
         // Core's progress message is tool-oriented English; log it and render our own label + counts.
         // Core never writes to the console — rendering it is this method's job (D0a/D0b).
@@ -68,7 +114,7 @@ public sealed class InventoryLoader(ISoftwareTool softwareTool, ILogger<Inventor
             task.IsIndeterminate = false;
             task.MaxValue = report.Total.Value;
             task.Value = report.Completed ?? task.Value;
-            task.Description = $"A verificar actualizações... ({report.Completed ?? 0}/{report.Total.Value})";
+            task.Description = ProgressLabel(scopedLookup, report.Completed ?? 0, report.Total.Value);
         }
     }
 }

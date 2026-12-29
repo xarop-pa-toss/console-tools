@@ -23,6 +23,8 @@ namespace MotorDArranque.Tui;
 /// and <see cref="ISoftwareCatalog"/> — one source of truth for the tool. On Windows the registry-backed
 /// install-marker source is registered here and handed to the winget adapter and the inventory cache (the
 /// only two places that need install provenance); Core stays headless and the tests never touch the registry.
+/// The inventory loader is wired explicitly with the shared <see cref="InventoryViewOptions"/> so the active
+/// radio filter decides each load's catalog lookup scope.
 /// </remarks>
 public static class CompositionRoot
 {
@@ -61,7 +63,13 @@ public static class CompositionRoot
             sp.GetRequiredService<ILogger<InventoryCache>>(),
             sp.GetService<IWingetInstallMarkerSource>()));
         services.AddSingleton<InventoryViewOptions>();
-        services.AddSingleton<InventoryLoader>();
+        // The loader reads the shared per-session view options to scope each load's catalog lookups to the
+        // active radio filter (installed-by WinGet/Store → proven packages only) — same instance the filters
+        // dialog edits, the inventory screen filters with and the main menu summarizes.
+        services.AddSingleton(sp => new InventoryLoader(
+            sp.GetRequiredService<ISoftwareTool>(),
+            sp.GetRequiredService<ILogger<InventoryLoader>>(),
+            sp.GetRequiredService<InventoryViewOptions>()));
         services.AddSingleton<PackageOperations>();
         services.AddSingleton<InventoryFilterScreen>();
         services.AddSingleton<InventoryScreen>();

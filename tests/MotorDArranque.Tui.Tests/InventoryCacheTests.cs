@@ -206,4 +206,55 @@ public class InventoryCacheTests
 
         Assert.Contains("\"InstalledByWingetOrStore\":true", File.ReadAllText(path));
     }
+
+    // ---------------------------------------------------------------- scoped (partially resolved) snapshots
+
+    [Fact]
+    public void SaveThenGetState_KeepsAPartiallyResolvedScopedSnapshot_WithTheUncheckedPackagesUnresolved()
+    {
+        // What a load scoped to "installed by WinGet/Store" produces: the full export is kept, only the proven
+        // packages were looked up, the rest have no available version at all.
+        using var temp = new TempDirectory();
+        string path = Path.Combine(temp.Path, "inventory-cache.json");
+        SoftwareState scoped = Snapshot() with
+        {
+            Items =
+            [
+                new SoftwareItem
+                {
+                    Id = "Git.Git",
+                    Name = "Git",
+                    InstalledVersion = SoftwareVersion.Parse("2.47.1"),
+                    AvailableVersion = SoftwareVersion.Parse("2.48.0"),
+                    Source = "winget",
+                    InstalledByWingetOrStore = true,
+                },
+                new SoftwareItem
+                {
+                    Id = "7zip.7zip",
+                    InstalledVersion = SoftwareVersion.Parse("24.09"),
+                    Source = "winget",
+                },
+            ],
+        };
+
+        CreateCache(path).Save(scoped);
+        SoftwareState? loaded = CreateCache(path, new FakeMarkerSource(
+            new WingetInstallMarker { PackageIdentifier = "Git.Git" })).GetState();
+
+        Assert.NotNull(loaded);
+        Assert.Equal(2, loaded!.Items.Count);
+
+        SoftwareItem checkedItem = Assert.Single(loaded.Items, item => item.Id == "Git.Git");
+        Assert.Equal("2.48.0", checkedItem.AvailableVersion!.Raw);
+        Assert.True(checkedItem.UpdateAvailable);
+
+        // Unchecked stays unchecked: no available version, no name, no update claim, provenance not invented.
+        SoftwareItem uncheckedItem = Assert.Single(loaded.Items, item => item.Id == "7zip.7zip");
+        Assert.Null(uncheckedItem.AvailableVersion);
+        Assert.Equal(string.Empty, uncheckedItem.Name);
+        Assert.False(uncheckedItem.UpdateAvailable);
+        Assert.False(uncheckedItem.InstalledByWingetOrStore);
+        Assert.True(uncheckedItem.IsInstalled);
+    }
 }
