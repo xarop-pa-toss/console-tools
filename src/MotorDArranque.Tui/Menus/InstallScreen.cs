@@ -31,6 +31,11 @@ namespace MotorDArranque.Tui.Menus;
 /// An empty queue never reaches the install confirm: with nothing queued the flow only offers the search
 /// prompt, and a blank query leaves for the main menu.
 /// </para>
+/// <para>
+/// Every prompt goes through <see cref="UiPrompt"/>, so Esc and Ctrl+C always map to cancel/back: the
+/// search text prompt returns to the previous step, the step / selection / remove prompts take their
+/// cancel result, and the install confirm cancels to "no" (back to the queue). Ctrl+C never exits the app.
+/// </para>
 /// </remarks>
 public sealed class InstallScreen(
     ISoftwareCatalog catalog,
@@ -79,7 +84,7 @@ public sealed class InstallScreen(
             }
 
             RenderQueue(queue.Packages);
-            InstallStep step = AnsiConsole.Prompt(CreateStepPrompt(queue.Packages.Count));
+            InstallStep step = UiPrompt.Select(canceller, CreateStepPrompt(queue.Packages.Count));
             switch (step)
             {
                 case InstallStep.Search:
@@ -91,7 +96,10 @@ public sealed class InstallScreen(
                     break;
 
                 case InstallStep.Install:
-                    if (!AnsiConsole.Confirm($"Instalar {queue.Packages.Count} programa(s) da lista?"))
+                    if (!await UiPrompt.ConfirmAsync(
+                            canceller,
+                            $"Instalar {queue.Packages.Count} programa(s) da lista?",
+                            cancellationToken: cancellationToken))
                     {
                         logger.LogInformation("Install: installation declined; back to the list.");
                         break;
@@ -183,8 +191,9 @@ public sealed class InstallScreen(
     private async Task<SearchOutcome> SearchAndAddAsync(PackageBuilder queue, CancellationToken cancellationToken)
     {
         // A TextPrompt has no Esc handling, so the empty answer is the visible way back to the queue menu
-        // (or to the main menu when nothing is queued yet).
-        string query = AnsiConsole.Prompt(CreateSearchPrompt());
+        // (or to the main menu when nothing is queued yet); Ctrl+C cancels the prompt through UiPrompt and
+        // yields the same empty answer.
+        string query = await UiPrompt.TextAsync(canceller, CreateSearchPrompt(), cancellationToken);
 
         string trimmed = query.Trim();
         if (trimmed.Length == 0)
@@ -226,7 +235,7 @@ public sealed class InstallScreen(
 
         logger.LogInformation("Install: search '{Query}' returned {Count} result(s).", trimmed, results.Count);
 
-        List<SoftwareSearchResult> selected = AnsiConsole.Prompt(CreateSearchSelectionPrompt(results));
+        List<SoftwareSearchResult> selected = UiPrompt.MultiSelect(canceller, CreateSearchSelectionPrompt(results));
         if (selected.Count == 0)
         {
             logger.LogInformation("Install: nothing picked from the results for '{Query}'.", trimmed);
@@ -240,7 +249,7 @@ public sealed class InstallScreen(
 
     private void RemoveFromQueue(PackageBuilder queue)
     {
-        int index = AnsiConsole.Prompt(CreateRemovePrompt(queue.Packages));
+        int index = UiPrompt.Select(canceller, CreateRemovePrompt(queue.Packages));
         if (index < 0 || index >= queue.Packages.Count)
         {
             return;

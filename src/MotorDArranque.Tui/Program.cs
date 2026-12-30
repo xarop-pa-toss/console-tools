@@ -14,8 +14,9 @@ var services = new ServiceCollection().AddMotorDArranque();
 using ServiceProvider provider = services.BuildServiceProvider();
 ILogger logger = provider.GetRequiredService<ILoggerFactory>().CreateLogger("Program");
 
-// Ctrl+C never terminates the app: the interrupt only cancels the operation running at that moment
-// (a no-op at idle). The operator leaves through the main menu's "Sair".
+// Ctrl+C never terminates the app: the interrupt cancels the operation running at that moment, or — at
+// idle — cancels the prompt the operator is sitting in, exactly like Esc/back. The operator leaves through
+// the main menu's "Sair".
 OperationCanceller canceller = provider.GetRequiredService<OperationCanceller>();
 using IDisposable consoleInterrupt = canceller.AttachToConsole();
 

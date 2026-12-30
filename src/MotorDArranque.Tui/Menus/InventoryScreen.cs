@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using MotorDArranque.Core.Results;
 using MotorDArranque.Core.Software;
 using MotorDArranque.Core.Tools;
+using MotorDArranque.Tui.Cancellation;
 using MotorDArranque.Tui.Presentation;
 using MotorDArranque.Tui.Rendering;
 using MotorDArranque.Tui.Utils;
@@ -62,6 +63,7 @@ public sealed class InventoryScreen(
     InventoryCache cache,
     InventoryViewOptions viewOptions,
     PackageOperations packageOperations,
+    OperationCanceller canceller,
     ILogger<InventoryScreen> logger)
 {
     internal enum InventoryAction
@@ -128,7 +130,7 @@ public sealed class InventoryScreen(
         {
             RenderList(items, state, hidden, total);
 
-            InventoryAction action = AnsiConsole.Prompt(CreateActionPrompt());
+            InventoryAction action = UiPrompt.Select(canceller, CreateActionPrompt());
             if (action == InventoryAction.Back)
             {
                 return UiResult.Nothing();
@@ -153,16 +155,19 @@ public sealed class InventoryScreen(
                     : $"Não há pacotes para desinstalar nesta lista ({InventoryFilter.Summary(viewOptions)}).");
             }
 
-            // An empty result means the operator left the prompt with Esc ("voltar à lista") or confirmed
-            // nothing: both go back to the list instead of closing the flow.
-            List<SoftwareItem> selected = AnsiConsole.Prompt(CreateSelectionPrompt(kind, candidates));
+            // An empty result means the operator left the prompt with Esc / Ctrl+C ("voltar à lista") or
+            // confirmed nothing: both go back to the list instead of closing the flow.
+            List<SoftwareItem> selected = UiPrompt.MultiSelect(canceller, CreateSelectionPrompt(kind, candidates));
             if (selected.Count == 0)
             {
                 logger.LogInformation("Inventory: {Kind} returned to the list without a selection.", kind);
                 continue;
             }
 
-            if (!AnsiConsole.Confirm($"Confirmar {Verb(kind)} de {selected.Count} pacote(s)?"))
+            if (!await UiPrompt.ConfirmAsync(
+                    canceller,
+                    $"Confirmar {Verb(kind)} de {selected.Count} pacote(s)?",
+                    cancellationToken: cancellationToken))
             {
                 logger.LogInformation("Inventory: {Kind} cancelled by the operator; back to the list.", kind);
                 continue;

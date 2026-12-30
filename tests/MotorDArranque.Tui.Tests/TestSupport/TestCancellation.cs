@@ -105,15 +105,40 @@ internal sealed class ManualInterruptSource : IConsoleInterruptSource
     }
 }
 
+/// <summary>
+/// Test double for the Esc input injector: records how often Ctrl+C at idle asked for the Esc cancel
+/// gesture, without writing to any real console.
+/// </summary>
+internal sealed class RecordingInputInjector : IConsoleInputInjector
+{
+    private int _injections;
+
+    /// <summary>How many times the cancel gesture was injected.</summary>
+    public int Injections => Volatile.Read(ref _injections);
+
+    /// <summary>What <see cref="TryInjectCancel"/> reports (default: the key was written).</summary>
+    public bool Succeeds { get; init; } = true;
+
+    /// <inheritdoc />
+    public bool TryInjectCancel()
+    {
+        Interlocked.Increment(ref _injections);
+        return Succeeds;
+    }
+}
+
 /// <summary>Factory helpers so each test builds an <see cref="OperationCanceller"/> over fake console seams.</summary>
 internal static class TestCanceller
 {
     private static readonly TimeSpan FastPoll = TimeSpan.FromMilliseconds(5);
 
     /// <summary>A canceller that never sees a key press (the "no operator interrupt" baseline for flow tests).</summary>
-    public static OperationCanceller Quiet() => new(new ScriptedCancelKeyProbe(), new ManualInterruptSource(), FastPoll);
+    public static OperationCanceller Quiet() => new(new ScriptedCancelKeyProbe(), new ManualInterruptSource(), new RecordingInputInjector(), FastPoll);
 
-    /// <summary>A canceller over the given key-probe answers.</summary>
-    public static OperationCanceller WithProbe(ICancelKeyProbe probe, IConsoleInterruptSource? interrupts = null)
-        => new(probe, interrupts ?? new ManualInterruptSource(), FastPoll);
+    /// <summary>A canceller over the given key-probe answers, interrupt source and input injector.</summary>
+    public static OperationCanceller WithProbe(
+        ICancelKeyProbe probe,
+        IConsoleInterruptSource? interrupts = null,
+        IConsoleInputInjector? injector = null)
+        => new(probe, interrupts ?? new ManualInterruptSource(), injector ?? new RecordingInputInjector(), FastPoll);
 }

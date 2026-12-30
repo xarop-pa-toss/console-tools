@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using MotorDArranque.Core.Software;
+using MotorDArranque.Tui.Cancellation;
 using MotorDArranque.Tui.Presentation;
 using MotorDArranque.Tui.Rendering;
 using MotorDArranque.Tui.Utils;
@@ -32,6 +33,11 @@ namespace MotorDArranque.Tui.Menus;
 /// navigation in <see cref="SelectionMode.Leaf"/>) — rendering that header as a horizontal rule gives the
 /// divider lines between groups without a selectable dead row.
 /// </para>
+/// <para>
+/// Esc — and Ctrl+C, which cancels the active prompt like Esc — at the main menu resolves to
+/// <see cref="MenuChoice.Stay"/>: the loop re-renders the main menu and never exits. Only the explicit
+/// "Sair" entry (or a cancelled app-level token) leaves the loop.
+/// </para>
 /// </remarks>
 public sealed class MainMenu(
     MenuHandler menuHandler,
@@ -42,6 +48,7 @@ public sealed class MainMenu(
     AboutScreen aboutScreen,
     InventoryCache inventoryCache,
     InventoryViewOptions viewOptions,
+    OperationCanceller canceller,
     ILogger<MainMenu> logger)
 {
     /// <summary>Notice shown when a flow is cancelled by the operator (Ctrl+C / "q" / Esc).</summary>
@@ -61,6 +68,9 @@ public sealed class MainMenu(
         Packages,
         About,
         Exit,
+
+        /// <summary>Cancel result of the menu prompt (Esc / Ctrl+C): stay on the main menu, never exit.</summary>
+        Stay,
     }
 
     /// <summary>Runs the menu loop until the operator exits.</summary>
@@ -83,6 +93,13 @@ public sealed class MainMenu(
                 choice = PromptChoice();
             }
 
+            if (choice == MenuChoice.Stay)
+            {
+                // Esc / Ctrl+C at the main menu: stay (re-render the menu), never exit.
+                logger.LogInformation("Main menu: cancel pressed; staying on the main menu.");
+                continue;
+            }
+
             if (choice == MenuChoice.Exit)
             {
                 logger.LogInformation("Main menu: exit requested.");
@@ -94,7 +111,7 @@ public sealed class MainMenu(
             UiResult result = await RunChoiceGuardedAsync(
                 choice,
                 () => RunChoiceAsync(choice, cancellationToken),
-                Label,
+                chosen => Label(chosen, viewOptions, inventoryCache.GetState()),
                 logger);
 
             menuHandler.Handle(result);
@@ -134,16 +151,29 @@ public sealed class MainMenu(
     }
 
     private MenuChoice PromptChoice()
+        => UiPrompt.Select(
+            canceller,
+            CreateChoicePrompt(viewOptions, inventoryCache.GetState()));
+
+    /// <summary>
+    /// Builds the main menu prompt. Esc (and Ctrl+C through the injected Esc) resolves to
+    /// <see cref="MenuChoice.Stay"/>: the main menu is the root, so cancel means staying — never exiting.
+    /// The cached "last list" entry is offered only when <paramref name="cached"/> is a usable snapshot.
+    /// </summary>
+    internal static SelectionPrompt<MenuChoice> CreateChoicePrompt(InventoryViewOptions options, SoftwareState? cached)
     {
+        ArgumentNullException.ThrowIfNull(options);
+
         var prompt = new SelectionPrompt<MenuChoice>()
             .Title("[bold]Operações[/]\n[grey]Use ↑/↓ para escolher e Enter para confirmar.[/]")
             .PageSize(14)
             .WrapAround()
-            .UseConverter(Label)
-            .HighlightStyle(Styles.Highlight);
+            .UseConverter(choice => Label(choice, options, cached))
+            .HighlightStyle(Styles.Highlight)
+            .AddCancelResult(MenuChoice.Stay);
 
         var inventoryChoices = new List<MenuChoice> { MenuChoice.LoadFull };
-        if (inventoryCache.GetState() is not null)
+        if (cached is not null)
         {
             inventoryChoices.Add(MenuChoice.LoadCached);
         }
@@ -154,7 +184,7 @@ public sealed class MainMenu(
         prompt.AddChoiceGroup(MenuChoice.ProgramsGroup, new[] { MenuChoice.Install, MenuChoice.Packages });
         prompt.AddChoiceGroup(MenuChoice.SystemGroup, new[] { MenuChoice.About, MenuChoice.Exit });
 
-        return AnsiConsole.Prompt(prompt);
+        return prompt;
     }
 
     private Task<UiResult> RunChoiceAsync(MenuChoice choice, CancellationToken cancellationToken) => choice switch
@@ -167,14 +197,15 @@ public sealed class MainMenu(
         _ => Task.FromResult(UiResult.Nothing()),
     };
 
-    private string Label(MenuChoice choice) => choice switch
+    /// <summary>Label of one menu entry; <see cref="MenuChoice.Stay"/> is never rendered (cancel result only).</summary>
+    internal static string Label(MenuChoice choice, InventoryViewOptions options, SoftwareState? cached) => choice switch
     {
         MenuChoice.InventoryGroup => Divider("Lista de programas instalados"),
         MenuChoice.ProgramsGroup => Divider("Programas"),
         MenuChoice.SystemGroup => Divider("Aplicação"),
         MenuChoice.LoadFull => "Carregar lista completa (com actualizações)",
-        MenuChoice.LoadCached => $"Carregar última lista ({CachedLabel()})",
-        MenuChoice.Filters => FiltersLabel(viewOptions),
+        MenuChoice.LoadCached => $"Carregar última lista ({CachedLabel(cached)})",
+        MenuChoice.Filters => FiltersLabel(options),
         MenuChoice.Install => "Instalar programa",
         MenuChoice.Packages => "Pacotes de Programas",
         MenuChoice.About => "Sobre",
@@ -192,13 +223,10 @@ public sealed class MainMenu(
         return $"[grey]Filtros:[/] {Markup.Escape(InventoryFilter.Summary(options))}";
     }
 
-    private string CachedLabel()
-    {
-        SoftwareState? cached = inventoryCache.GetState();
-        return cached is null
+    private static string CachedLabel(SoftwareState? cached)
+        => cached is null
             ? "sem lista guardada"
             : $"obtida em {Tables.Timestamp(cached.CapturedAt)}";
-    }
 
     private static string Divider(string title) => $"[grey]── {Markup.Escape(title)} ──[/]";
 }

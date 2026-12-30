@@ -15,9 +15,15 @@ namespace MotorDArranque.Tui.Menus;
 /// and create a manifest by pick-and-choose via <see cref="PackageBuilderScreen"/>.
 /// </summary>
 /// <remarks>
+/// <para>
 /// Export and import are long winget operations: each runs inside an <see cref="OperationScope"/> with the
 /// cancel hint in its status line, so Ctrl+C or "q" cancels the winget child (Core's process runner kills
 /// the tree) and the cancellation surfaces as the main menu's "Operação cancelada." notice.
+/// </para>
+/// <para>
+/// Every prompt goes through <see cref="UiPrompt"/>: the submenu maps Esc / Ctrl+C to "Voltar", the import
+/// path prompt returns to the menu, and the import confirm cancels to "no" — Ctrl+C never exits the app.
+/// </para>
 /// </remarks>
 public sealed class PackagesScreen(
     ISoftwareTool softwareTool,
@@ -36,13 +42,17 @@ public sealed class PackagesScreen(
     /// <summary>Runs the packages submenu and returns the outcome of the chosen action.</summary>
     public async Task<UiResult> RunAsync(CancellationToken cancellationToken = default)
     {
-        PackagesAction action = AnsiConsole.Prompt(
+        PackagesAction action = UiPrompt.Select(
+            canceller,
             new SelectionPrompt<PackagesAction>()
-                .Title("[bold]Pacotes de Programas[/]\n[grey]Use ↑/↓ para escolher e Enter para confirmar.[/]")
+                .Title(
+                    "[bold]Pacotes de Programas[/]\n" +
+                    "[grey]Use ↑/↓ para escolher e Enter para confirmar; Esc volta ao menu principal.[/]")
                 .PageSize(10)
                 .AddChoices(PackagesAction.Export, PackagesAction.Import, PackagesAction.Create, PackagesAction.Back)
                 .UseConverter(ActionLabel)
-                .HighlightStyle(Styles.Highlight));
+                .HighlightStyle(Styles.Highlight)
+                .AddCancelResult(PackagesAction.Back));
 
         return action switch
         {
@@ -90,12 +100,20 @@ public sealed class PackagesScreen(
 
     private async Task<UiResult> ImportAsync(CancellationToken cancellationToken)
     {
-        string path = AnsiConsole.Prompt(
+        // Ctrl+C cancels the path prompt through UiPrompt and returns the empty answer: back to the menu.
+        string path = await UiPrompt.TextAsync(
+            canceller,
             new TextPrompt<string>("[bold]Caminho do ficheiro de manifesto[/]:")
                 .PromptStyle(Styles.Accent)
                 .Validate(value => File.Exists(value)
                     ? ValidationResult.Success()
-                    : ValidationResult.Error("Ficheiro não encontrado.")));
+                    : ValidationResult.Error("Ficheiro não encontrado.")),
+            cancellationToken);
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            logger.LogInformation("Import: cancelled at the path prompt.");
+            return UiResult.Nothing();
+        }
 
         string json;
         try
@@ -120,7 +138,10 @@ public sealed class PackagesScreen(
             return UiResult.Ok("O manifesto não contém pacotes; nada a importar.");
         }
 
-        if (!AnsiConsole.Confirm($"Importar {manifest.Packages.Count} pacote(s) de [bold]{Markup.Escape(path)}[/]?"))
+        if (!await UiPrompt.ConfirmAsync(
+                canceller,
+                $"Importar {manifest.Packages.Count} pacote(s) de [bold]{Markup.Escape(path)}[/]?",
+                cancellationToken: cancellationToken))
         {
             logger.LogInformation("Import: cancelled by the operator.");
             return UiResult.Nothing();

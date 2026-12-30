@@ -24,6 +24,11 @@ namespace MotorDArranque.Tui.Startup;
 /// so <c>Program.cs</c> treats a cancelled startup as a clean exit. The reinstall status line carries the
 /// cancel hint.
 /// </para>
+/// <para>
+/// The "Instalar o WinGet agora?" confirm goes through <see cref="UiPrompt"/>: Ctrl+C there cancels
+/// startup — the same clean exit as cancelling the startup probe, with no message panel — while an explicit
+/// "n" keeps the documented decline outcome. There is no previous menu to return to at startup.
+/// </para>
 /// </remarks>
 public sealed class WingetStartupChecks(
     IProcessRunner processRunner,
@@ -77,7 +82,16 @@ public sealed class WingetStartupChecks(
             Pause = false,
         });
 
-        if (!AnsiConsole.Confirm("Instalar o WinGet agora?"))
+        bool? installNow = await UiPrompt.ConfirmOrCancelledAsync(canceller, "Instalar o WinGet agora?");
+        if (installNow is null)
+        {
+            // Ctrl+C at the confirm cancels startup (Esc/back): there is no menu yet, so Program.cs exits
+            // cleanly without a message panel — the same route as cancelling the startup probe.
+            logger.LogInformation("Startup: WinGet install prompt cancelled by the operator.");
+            throw new OperationCanceledException("Startup WinGet install prompt was cancelled.", cancellationToken);
+        }
+
+        if (installNow == false)
         {
             logger.LogWarning("winget is missing and the operator declined installation.");
             menuHandler.Handle(UiResult.Failure(

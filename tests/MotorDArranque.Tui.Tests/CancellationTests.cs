@@ -151,6 +151,123 @@ public class OperationCancellerTests
     }
 }
 
+/// <summary>
+/// Covers the Ctrl+C routing between an active operation and an idle prompt: an operation is cancelled on
+/// its scope, an idle list prompt gets the injected Esc cancel gesture, an idle text prompt gets its token
+/// cancelled, and a stale interrupt never reaches a finished prompt.
+/// </summary>
+public class PromptCancelRoutingTests
+{
+    [Fact]
+    public void CtrlC_AtIdle_InjectsTheEscCancelGestureIntoTheConsole()
+    {
+        var interrupts = new ManualInterruptSource();
+        var injector = new RecordingInputInjector();
+        OperationCanceller canceller = TestCanceller.WithProbe(new ScriptedCancelKeyProbe(), interrupts, injector);
+        using IDisposable subscription = canceller.AttachToConsole();
+        using PromptScope scope = canceller.BeginPrompt(PromptCancelMode.EscapeKey);
+
+        interrupts.Raise();
+
+        Assert.Equal(1, injector.Injections);
+        Assert.True(scope.CancelledByInterrupt);
+    }
+
+    [Fact]
+    public async Task CtrlC_WhileAnOperationRuns_CancelsTheOperationAndDoesNotTouchTheConsole()
+    {
+        var interrupts = new ManualInterruptSource();
+        var injector = new RecordingInputInjector();
+        OperationCanceller canceller = TestCanceller.WithProbe(new ScriptedCancelKeyProbe(), interrupts, injector);
+        using IDisposable subscription = canceller.AttachToConsole();
+        await using OperationScope scope = canceller.Begin();
+
+        interrupts.Raise();
+
+        Assert.True(scope.Token.IsCancellationRequested);
+        Assert.Equal(0, injector.Injections);
+    }
+
+    [Fact]
+    public void CtrlC_OnATextPrompt_CancelsThePromptTokenInsteadOfInjectingEsc()
+    {
+        var interrupts = new ManualInterruptSource();
+        var injector = new RecordingInputInjector();
+        OperationCanceller canceller = TestCanceller.WithProbe(new ScriptedCancelKeyProbe(), interrupts, injector);
+        using IDisposable subscription = canceller.AttachToConsole();
+        using PromptScope scope = canceller.BeginPrompt(PromptCancelMode.Cancellation);
+
+        interrupts.Raise();
+
+        Assert.True(scope.CancelledByInterrupt);
+        Assert.True(scope.Token.IsCancellationRequested);
+        Assert.Equal(0, injector.Injections);
+    }
+
+    [Fact]
+    public void PromptScope_AfterDispose_IgnoresAStaleInterrupt()
+    {
+        var interrupts = new ManualInterruptSource();
+        var injector = new RecordingInputInjector();
+        OperationCanceller canceller = TestCanceller.WithProbe(new ScriptedCancelKeyProbe(), interrupts, injector);
+        using IDisposable subscription = canceller.AttachToConsole();
+        PromptScope scope = canceller.BeginPrompt(PromptCancelMode.Cancellation);
+
+        scope.Dispose();
+        interrupts.Raise();
+
+        Assert.False(scope.CancelledByInterrupt);
+        Assert.False(scope.Token.IsCancellationRequested);
+        Assert.Equal(0, injector.Injections);
+    }
+
+    [Fact]
+    public void PromptScope_CancelsOnlyOnce_SoARepeatedInterruptDoesNotInjectTwice()
+    {
+        var interrupts = new ManualInterruptSource();
+        var injector = new RecordingInputInjector();
+        OperationCanceller canceller = TestCanceller.WithProbe(new ScriptedCancelKeyProbe(), interrupts, injector);
+        using IDisposable subscription = canceller.AttachToConsole();
+        using PromptScope scope = canceller.BeginPrompt(PromptCancelMode.EscapeKey);
+
+        interrupts.Raise();
+        interrupts.Raise();
+
+        Assert.Equal(1, injector.Injections);
+    }
+
+    [Fact]
+    public void NestedPromptScopes_CancelOnlyTheInnermost()
+    {
+        var interrupts = new ManualInterruptSource();
+        var injector = new RecordingInputInjector();
+        OperationCanceller canceller = TestCanceller.WithProbe(new ScriptedCancelKeyProbe(), interrupts, injector);
+        using IDisposable subscription = canceller.AttachToConsole();
+        using PromptScope outer = canceller.BeginPrompt(PromptCancelMode.Cancellation);
+        using PromptScope inner = canceller.BeginPrompt(PromptCancelMode.EscapeKey);
+
+        interrupts.Raise();
+
+        Assert.True(inner.CancelledByInterrupt);
+        Assert.False(outer.Token.IsCancellationRequested);
+        Assert.Equal(1, injector.Injections);
+    }
+}
+
+/// <summary>Covers the production input injector's pure guard (no real console is touched).</summary>
+public class WindowsConsoleInputInjectorTests
+{
+    [Theory]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    public void CanInject_OnlyOnWindowsWithANonRedirectedInput(bool isWindows, bool isInputRedirected, bool expected)
+    {
+        Assert.Equal(expected, WindowsConsoleInputInjector.CanInject(isWindows, isInputRedirected));
+    }
+}
+
 /// <summary>Covers the production key probe's key classification (no real console involved).</summary>
 public class ConsoleCancelKeyProbeTests
 {

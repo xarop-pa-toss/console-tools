@@ -1,4 +1,6 @@
 using Microsoft.Extensions.Logging;
+using MotorDArranque.Tui.Cancellation;
+using MotorDArranque.Tui.Presentation;
 using Spectre.Console;
 
 namespace MotorDArranque.Tui.Menus;
@@ -11,14 +13,18 @@ namespace MotorDArranque.Tui.Menus;
 /// <para>
 /// The dialog edits the per-session <see cref="InventoryViewOptions"/> in place and re-prompts after every
 /// choice, so the radio (◉/○) and checkbox ([x]/[ ]) glyphs re-render with the new state immediately — the
-/// same toggle-in-place behaviour the old single filter toggle had. "Voltar" and Esc both leave the dialog.
+/// same toggle-in-place behaviour the old single filter toggle had. "Voltar", Esc and Ctrl+C (which the
+/// prompt routes through its Esc cancel result) all leave the dialog back to the main menu.
 /// </para>
 /// <para>
 /// Nothing is loaded, filtered or cached here: the filter is applied by the inventory screen (and the
 /// package builder) at presentation time, so changing it never runs winget.
 /// </para>
 /// </remarks>
-public sealed class InventoryFilterScreen(InventoryViewOptions viewOptions, ILogger<InventoryFilterScreen> logger)
+public sealed class InventoryFilterScreen(
+    InventoryViewOptions viewOptions,
+    OperationCanceller canceller,
+    ILogger<InventoryFilterScreen> logger)
 {
     internal enum FilterChoice
     {
@@ -28,12 +34,12 @@ public sealed class InventoryFilterScreen(InventoryViewOptions viewOptions, ILog
         Back,
     }
 
-    /// <summary>Runs the dialog loop until the operator chooses "Voltar" or presses Esc.</summary>
+    /// <summary>Runs the dialog loop until the operator chooses "Voltar" or presses Esc / Ctrl+C.</summary>
     public void Run()
     {
         while (true)
         {
-            FilterChoice choice = AnsiConsole.Prompt(CreatePrompt(viewOptions));
+            FilterChoice choice = UiPrompt.Select(canceller, CreatePrompt(viewOptions));
             if (choice == FilterChoice.Back)
             {
                 return;

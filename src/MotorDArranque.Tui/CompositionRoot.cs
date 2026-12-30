@@ -29,9 +29,9 @@ namespace MotorDArranque.Tui;
 /// radio filter decides each load's catalog lookup scope.
 /// </para>
 /// <para>
-/// The <see cref="OperationCanceller"/> is wired here with the console-backed key probe and interrupt
-/// source; <c>Program.cs</c> attaches it to <see cref="Console.CancelKeyPress"/> once. Resolving the
-/// canceller never touches the console, so the composition tests stay headless.
+/// The <see cref="OperationCanceller"/> is wired here with the console-backed key probe, interrupt source
+/// and Esc input injector; <c>Program.cs</c> attaches it to <see cref="Console.CancelKeyPress"/> once.
+/// Resolving the canceller never touches the console, so the composition tests stay headless.
 /// </para>
 /// </remarks>
 public static class CompositionRoot
@@ -50,13 +50,17 @@ public static class CompositionRoot
 
         services.AddSingleton<IProcessRunner, ProcessRunner>();
 
-        // Cancellation of the running operation (Ctrl+C / "q"): the abstraction seams are registered so
-        // tests can substitute them; the production implementations wrap System.Console lazily.
+        // Cancellation (Ctrl+C anywhere; "q" while an operation runs): an operation scope cancels the running
+        // work, an idle Ctrl+C cancels the active prompt like Esc. The abstraction seams are registered so
+        // tests can substitute them; the production implementations wrap System.Console lazily (resolving this
+        // graph never touches the console).
         services.AddSingleton<ICancelKeyProbe, ConsoleCancelKeyProbe>();
         services.AddSingleton<IConsoleInterruptSource, ConsoleInterruptSource>();
+        services.AddSingleton<IConsoleInputInjector, WindowsConsoleInputInjector>();
         services.AddSingleton(sp => new OperationCanceller(
             sp.GetRequiredService<ICancelKeyProbe>(),
-            sp.GetRequiredService<IConsoleInterruptSource>()));
+            sp.GetRequiredService<IConsoleInterruptSource>(),
+            sp.GetRequiredService<IConsoleInputInjector>()));
 
         // Registry access is Windows-only; on any other platform the cache still gets the msstore source
         // rule and the adapter runs without ARP markers.

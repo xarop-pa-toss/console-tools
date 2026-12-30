@@ -16,6 +16,7 @@ namespace MotorDArranque.Tui.Menus;
 /// into <see cref="AppPaths.ManifestsDirectory"/> through <see cref="ManifestFile"/>.
 /// </summary>
 /// <remarks>
+/// <para>
 /// The builder loops until the operator saves or cancels, so a failed load, an empty search or a duplicate
 /// pick only produces feedback and keeps the picks already made. Core does the work (inventory through
 /// <see cref="InventoryLoader"/>, catalog search through <see cref="ISoftwareCatalog"/>); the accumulation
@@ -24,6 +25,12 @@ namespace MotorDArranque.Tui.Menus;
 /// builder and the list agree; the updates-only toggle is an inventory-table refinement and is not applied.
 /// Cancelling a load or a search (Ctrl+C / "q" on the live status) returns to the builder menu with the
 /// picks already made intact.
+/// </para>
+/// <para>
+/// Every prompt goes through <see cref="UiPrompt"/>, so Esc / Ctrl+C cancel it and return to the previous
+/// step — the builder menu, or the builder with the picks intact — and Ctrl+C never exits the app. A prompt
+/// cancelled at the "Nome do pacote" step abandons the save and returns to the builder menu.
+/// </para>
 /// </remarks>
 public sealed class PackageBuilderScreen(
     InventoryLoader loader,
@@ -49,7 +56,7 @@ public sealed class PackageBuilderScreen(
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            BuilderStep step = AnsiConsole.Prompt(CreateStepPrompt(builder.Packages.Count));
+            BuilderStep step = UiPrompt.Select(canceller, CreateStepPrompt(builder.Packages.Count));
             switch (step)
             {
                 case BuilderStep.AddInstalled:
@@ -69,7 +76,14 @@ public sealed class PackageBuilderScreen(
                         continue;
                     }
 
-                    return await SaveAsync(builder, cancellationToken);
+                    UiResult? saved = await SaveAsync(builder, cancellationToken);
+                    if (saved is not null)
+                    {
+                        return saved;
+                    }
+
+                    // Ctrl+C at the package-name prompt: back to the builder menu, picks intact.
+                    break;
 
                 default:
                     logger.LogInformation(
@@ -97,6 +111,19 @@ public sealed class PackageBuilderScreen(
     }
 
     /// <summary>Multi-select prompt over installed programs; Esc returns to the builder unchanged.</summary>
+    /// <summary>Prompt asking for the catalog search text; the empty answer is the visible way back.</summary>
+    internal static TextPrompt<string> CreateSearchPrompt() => new TextPrompt<string>(
+            "[bold]Pesquisar no catálogo do WinGet[/] (vazio para voltar):")
+        .AllowEmpty()
+        .PromptStyle(Styles.Accent);
+
+    /// <summary>Prompt asking for the package name; empty answers are rejected, Ctrl+C abandons the save.</summary>
+    internal static TextPrompt<string> CreateNamePrompt() => new TextPrompt<string>("[bold]Nome do pacote[/]:")
+        .PromptStyle(Styles.Accent)
+        .Validate(value => string.IsNullOrWhiteSpace(value)
+            ? ValidationResult.Error("Indique um nome para o pacote.")
+            : ValidationResult.Success());
+
     internal static MultiSelectionPrompt<SoftwareItem> CreateInstalledSelectionPrompt(IReadOnlyList<SoftwareItem> items)
     {
         var prompt = new MultiSelectionPrompt<SoftwareItem>()
@@ -174,7 +201,7 @@ public sealed class PackageBuilderScreen(
             return;
         }
 
-        List<SoftwareItem> selected = AnsiConsole.Prompt(CreateInstalledSelectionPrompt(items));
+        List<SoftwareItem> selected = UiPrompt.MultiSelect(canceller, CreateInstalledSelectionPrompt(items));
         if (selected.Count == 0)
         {
             logger.LogInformation("Package builder: nothing picked from the installed programs.");
@@ -187,11 +214,9 @@ public sealed class PackageBuilderScreen(
 
     private async Task AddFromSearchAsync(PackageBuilder builder, CancellationToken cancellationToken)
     {
-        // A TextPrompt has no Esc handling, so the empty answer is the visible way back to the builder menu.
-        string query = AnsiConsole.Prompt(
-            new TextPrompt<string>("[bold]Pesquisar no catálogo do WinGet[/] (vazio para voltar):")
-                .AllowEmpty()
-                .PromptStyle(Styles.Accent));
+        // A TextPrompt has no Esc handling, so the empty answer is the visible way back to the builder menu;
+        // Ctrl+C cancels the prompt through UiPrompt and yields the same empty answer.
+        string query = await UiPrompt.TextAsync(canceller, CreateSearchPrompt(), cancellationToken);
 
         if (string.IsNullOrWhiteSpace(query))
         {
@@ -233,7 +258,7 @@ public sealed class PackageBuilderScreen(
 
         logger.LogInformation("Package builder: search '{Query}' returned {Count} result(s).", trimmed, results.Count);
 
-        List<SoftwareSearchResult> selected = AnsiConsole.Prompt(CreateSearchSelectionPrompt(results));
+        List<SoftwareSearchResult> selected = UiPrompt.MultiSelect(canceller, CreateSearchSelectionPrompt(results));
         if (selected.Count == 0)
         {
             logger.LogInformation("Package builder: nothing picked from the search results for '{Query}'.", trimmed);
@@ -244,18 +269,22 @@ public sealed class PackageBuilderScreen(
         ShowAdded(added, selected.Count - added);
     }
 
-    private async Task<UiResult> SaveAsync(PackageBuilder builder, CancellationToken cancellationToken)
+    /// <summary>
+    /// Saves the draft: prompts for the package name and writes the manifest. Returns <c>null</c> when the
+    /// operator cancelled the name prompt (Esc / Ctrl+C), so the caller returns to the builder menu.
+    /// </summary>
+    private async Task<UiResult?> SaveAsync(PackageBuilder builder, CancellationToken cancellationToken)
     {
         AnsiConsole.WriteLine();
         AnsiConsole.Write(Tables.PackageDraft(builder.Packages));
         AnsiConsole.WriteLine();
 
-        string name = AnsiConsole.Prompt(
-            new TextPrompt<string>("[bold]Nome do pacote[/]:")
-                .PromptStyle(Styles.Accent)
-                .Validate(value => string.IsNullOrWhiteSpace(value)
-                    ? ValidationResult.Error("Indique um nome para o pacote.")
-                    : ValidationResult.Success()));
+        string name = await UiPrompt.TextAsync(canceller, CreateNamePrompt(), cancellationToken);
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            logger.LogInformation("Package builder: save cancelled at the name prompt; picks kept.");
+            return null;
+        }
 
         PackageManifest manifest = builder.ToManifest(name.Trim());
 
