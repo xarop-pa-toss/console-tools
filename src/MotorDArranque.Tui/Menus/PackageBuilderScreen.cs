@@ -23,8 +23,8 @@ namespace MotorDArranque.Tui.Menus;
 /// and dedup rules live in <see cref="PackageBuilder"/>. Installed programs are shown through the same
 /// filter mode the operator chose for the inventory view (installed-by / managed-by WinGet-Loja), so the
 /// builder and the list agree; the updates-only toggle is an inventory-table refinement and is not applied.
-/// Cancelling a load or a search (Ctrl+C / "q" on the live status) returns to the builder menu with the
-/// picks already made intact.
+/// Cancelling a load or a search (Ctrl+C / "q" on the live status) returns to the builder menu silently
+/// with the picks already made intact — the cancellation is logged, never announced in a panel.
 /// </para>
 /// <para>
 /// Every prompt goes through <see cref="UiPrompt"/>, so Esc / Ctrl+C cancel it and return to the previous
@@ -171,11 +171,8 @@ public sealed class PackageBuilderScreen(
         }
         catch (OperationCanceledException)
         {
-            // Cancelled inventory load: back to the builder menu with the picks already made intact.
+            // Cancelled inventory load: back to the builder menu silently (like Esc), picks intact.
             logger.LogInformation("Package builder: inventory load cancelled by the operator; picks kept.");
-            AnsiConsole.WriteLine();
-            Panels.Info("Carregamento cancelado. O pacote em construção mantém as escolhas já feitas.");
-            AnsiConsole.WriteLine();
             return;
         }
 
@@ -231,11 +228,8 @@ public sealed class PackageBuilderScreen(
         }
         catch (OperationCanceledException)
         {
-            // Cancelled search: back to the builder menu with the picks already made intact.
+            // Cancelled search: back to the builder menu silently (like Esc), picks intact.
             logger.LogInformation("Package builder: search '{Query}' cancelled by the operator; picks kept.", trimmed);
-            AnsiConsole.WriteLine();
-            Panels.Info("Pesquisa cancelada. O pacote em construção mantém as escolhas já feitas.");
-            AnsiConsole.WriteLine();
             return;
         }
 

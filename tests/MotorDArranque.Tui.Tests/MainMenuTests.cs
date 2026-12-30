@@ -5,13 +5,13 @@ using MotorDArranque.Tui.Presentation;
 namespace MotorDArranque.Tui.Tests;
 
 /// <summary>
-/// Covers the main menu's flow-failure mapping: a cancelled flow is an informational notice and the loop
-/// keeps running; only an unexpected exception becomes a failed result.
+/// Covers the main menu's flow-failure mapping: a cancelled flow returns silently to the menu (no notice
+/// panel, no pause) and the loop keeps running; only an unexpected exception becomes a failed result.
 /// </summary>
 public class MainMenuTests
 {
     [Fact]
-    public async Task RunChoiceGuarded_CancelledFlow_BecomesAnInformationalNotice()
+    public async Task RunChoiceGuarded_CancelledFlow_ReturnsSilentlyWithNoNotice()
     {
         UiResult result = await MainMenu.RunChoiceGuardedAsync(
             MainMenu.MenuChoice.LoadFull,
@@ -20,11 +20,11 @@ public class MainMenuTests
             NullLogger.Instance);
 
         Assert.True(result.Succeeded);
-        Assert.Equal(MainMenu.CancelledNotice, result.Information);
+        Assert.Null(result.Information);
         Assert.Null(result.Error);
         Assert.Null(result.Warning);
         Assert.Empty(result.ItemOutcomes);
-        Assert.True(result.Pause);
+        Assert.False(result.Pause);
     }
 
     [Fact]
@@ -39,7 +39,7 @@ public class MainMenuTests
         Assert.False(result.Succeeded);
         Assert.Contains("Instalar programa", result.Error);
         Assert.Contains("boom", result.Error);
-        Assert.NotEqual(MainMenu.CancelledNotice, result.Information);
+        Assert.Null(result.Information);
     }
 
     [Fact]

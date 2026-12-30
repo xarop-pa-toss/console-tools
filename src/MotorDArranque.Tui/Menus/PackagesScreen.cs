@@ -18,7 +18,7 @@ namespace MotorDArranque.Tui.Menus;
 /// <para>
 /// Export and import are long winget operations: each runs inside an <see cref="OperationScope"/> with the
 /// cancel hint in its status line, so Ctrl+C or "q" cancels the winget child (Core's process runner kills
-/// the tree) and the cancellation surfaces as the main menu's "Operação cancelada." notice.
+/// the tree) and the flow returns silently to the main menu — no cancellation notice.
 /// </para>
 /// <para>
 /// Every prompt goes through <see cref="UiPrompt"/>: the submenu maps Esc / Ctrl+C to "Voltar", the import

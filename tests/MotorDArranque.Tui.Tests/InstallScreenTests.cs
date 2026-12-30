@@ -190,7 +190,8 @@ public class InstallScreenTests
         Assert.Empty(result.ItemOutcomes);
         Assert.Equal(2, searches);
         string output = console.Output;
-        Assert.Contains("Pesquisa cancelada", output);
+        // A cancelled search returns silently: no cancellation notice is shown.
+        Assert.DoesNotContain("cancelad", output, StringComparison.OrdinalIgnoreCase);
         // The queue kept the first pick and was shown again after the cancelled search.
         Assert.Contains("Programas a instalar (1)", output);
         Assert.Contains("Git.Git", output);

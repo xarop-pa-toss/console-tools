@@ -60,7 +60,7 @@ public class PackageOperationsTests
     // ---------------------------------------------------------------- cancelled batch
 
     [Fact]
-    public void Summarize_CancelledBatch_IsNotAFailureAndSaysHowManyCompleted()
+    public void Summarize_CancelledBatch_IsSilentAndKeepsTheCompletedOutcomes()
     {
         var batch = new PackageBatchResult
         {
@@ -71,15 +71,17 @@ public class PackageOperationsTests
 
         UiResult result = PackageOperations.Summarize(SoftwareOperationKind.Install, batch);
 
+        // Cancelling is the operator's own action: no failure, no notice — just the finished outcomes.
         Assert.True(result.Succeeded);
         Assert.Null(result.Error);
-        Assert.Contains("Instalação cancelada: 1 de 3", result.Information);
+        Assert.Null(result.Information);
+        Assert.Null(result.Warning);
         Assert.Equal(batch.Outcomes, result.ItemOutcomes);
         Assert.True(result.Pause);
     }
 
     [Fact]
-    public void Summarize_CancelledBatchWithAFailedPackage_ReportsBothCountsAndIsNotAFailure()
+    public void Summarize_CancelledBatchWithAFailedPackage_StillReturnsSilently()
     {
         var batch = new PackageBatchResult
         {
@@ -96,22 +98,24 @@ public class PackageOperationsTests
 
         Assert.True(result.Succeeded);
         Assert.Null(result.Error);
-        Assert.Contains("Actualização cancelada: 2 de 4", result.Information);
-        Assert.Contains("1 com sucesso", result.Information);
-        Assert.Contains("1 com falha", result.Information);
+        Assert.Null(result.Information);
+        Assert.Null(result.Warning);
         Assert.Equal(2, result.ItemOutcomes.Count);
     }
 
     [Fact]
-    public void Summarize_CancelledBeforeAnyPackage_ReportsZeroOfRequested()
+    public void Summarize_CancelledBeforeAnyPackage_IsTheSilentNothingResult()
     {
         var batch = new PackageBatchResult { Requested = 2, Cancelled = true };
 
         UiResult result = PackageOperations.Summarize(SoftwareOperationKind.Install, batch);
 
+        // Nothing completed: nothing to show, nothing to acknowledge.
         Assert.True(result.Succeeded);
         Assert.Null(result.Error);
-        Assert.Contains("Instalação cancelada: 0 de 2", result.Information);
+        Assert.Null(result.Information);
+        Assert.Null(result.Warning);
+        Assert.False(result.Pause);
         Assert.Empty(result.ItemOutcomes);
     }
 

@@ -18,10 +18,10 @@ namespace MotorDArranque.Tui.Menus;
 /// and never render their own outcome, so each result is handled exactly once.
 /// </para>
 /// <para>
-/// Cancelling a flow is an operator action, not an exit and not a failure: an
+/// Cancelling a flow is an operator action, not an exit, a failure or an announcement: an
 /// <see cref="OperationCanceledException"/> escaping a flow (for example an inventory load cancelled with
-/// Ctrl+C or "q") is mapped to an informational "Operação cancelada." result and the loop keeps running.
-/// Only a cancelled app-level token (or "Sair") leaves the loop.
+/// Ctrl+C or "q") is logged and mapped to <see cref="UiResult.Nothing"/> — no panel, no message, no pause —
+/// and the loop keeps running. Only a cancelled app-level token (or "Sair") leaves the loop.
 /// </para>
 /// <para>
 /// The menu entries are grouped: the inventory entry is unfolded into its full load, its cached "last list"
@@ -51,9 +51,6 @@ public sealed class MainMenu(
     OperationCanceller canceller,
     ILogger<MainMenu> logger)
 {
-    /// <summary>Notice shown when a flow is cancelled by the operator (Ctrl+C / "q" / Esc).</summary>
-    internal const string CancelledNotice = "Operação cancelada.";
-
     internal enum MenuChoice
     {
         // Group headers: unselectable in the prompt, rendered as the divider line above their entries.
@@ -120,8 +117,8 @@ public sealed class MainMenu(
 
     /// <summary>
     /// Runs one choice and maps its failures to a <see cref="UiResult"/> so the menu loop survives them: a
-    /// cancelled flow becomes the informational <see cref="CancelledNotice"/> (not a failure, not an exit)
-    /// and an unexpected exception becomes a failed result naming the choice.
+    /// cancelled flow returns <see cref="UiResult.Nothing"/> — silently back to the menu, no panel and no
+    /// pause, exactly like Esc — and an unexpected exception becomes a failed result naming the choice.
     /// </summary>
     internal static async Task<UiResult> RunChoiceGuardedAsync(
         MenuChoice choice,
@@ -140,7 +137,7 @@ public sealed class MainMenu(
         catch (OperationCanceledException)
         {
             logger.LogInformation("Main menu: choice {Choice} cancelled by the operator.", choice);
-            return UiResult.Ok(CancelledNotice);
+            return UiResult.Nothing();
         }
         catch (Exception ex)
         {

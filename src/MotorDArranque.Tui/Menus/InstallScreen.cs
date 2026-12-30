@@ -26,8 +26,9 @@ namespace MotorDArranque.Tui.Menus;
 /// </para>
 /// <para>
 /// Both long steps stay cancellable (Ctrl+C / "q" on the live status): a cancelled search returns to the
-/// queue with the picks intact; a cancelled install batch keeps the outcomes of the packages that already
-/// completed and is summarized honestly by <see cref="PackageOperations.Summarize(SoftwareOperationKind, PackageBatchResult)"/>.
+/// queue silently with the picks intact (the cancellation is only logged, no panel); a cancelled install
+/// batch keeps the outcomes of the packages that already completed and is summarized honestly by
+/// <see cref="PackageOperations.Summarize(SoftwareOperationKind, PackageBatchResult)"/>.
 /// An empty queue never reaches the install confirm: with nothing queued the flow only offers the search
 /// prompt, and a blank query leaves for the main menu.
 /// </para>
@@ -208,11 +209,8 @@ public sealed class InstallScreen(
         }
         catch (OperationCanceledException)
         {
-            // Cancelled search: the queue keeps the programs already picked.
+            // Cancelled search: back to the queue silently (like Esc), with the programs already picked intact.
             logger.LogInformation("Install: search '{Query}' cancelled by the operator; queue kept.", trimmed);
-            AnsiConsole.WriteLine();
-            Panels.Info("Pesquisa cancelada. A lista de instalação mantém os programas já escolhidos.");
-            AnsiConsole.WriteLine();
             return SearchOutcome.Done;
         }
 

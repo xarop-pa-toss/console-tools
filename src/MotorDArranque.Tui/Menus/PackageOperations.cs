@@ -24,7 +24,8 @@ namespace MotorDArranque.Tui.Menus;
 /// the cancel hint) and the batch stops between packages — or mid-package, where Core's process runner
 /// kills the child tree. Cancellation keeps the outcomes already produced and returns a
 /// <see cref="PackageBatchResult"/> with <see cref="PackageBatchResult.Cancelled"/> set; the interrupted
-/// package is neither a success nor a failure.
+/// package is neither a success nor a failure. A cancelled batch is announced nowhere: the outcome table
+/// for the packages that did complete is returned silently, with no cancellation message.
 /// </para>
 /// </remarks>
 public sealed class PackageOperations(
@@ -131,9 +132,10 @@ public sealed class PackageOperations(
 
     /// <summary>
     /// Builds the flow result for a batch: per-item outcomes plus a summary line telling the operator how
-    /// many packages succeeded and how many failed. A cancelled batch is covered honestly and is not a
-    /// failure: it reports how many of the requested packages completed and keeps their outcomes, never
-    /// claiming the unprocessed ones succeeded or failed.
+    /// many packages succeeded and how many failed. A cancelled batch is not a failure and carries no
+    /// cancellation notice — the operator cancelled, so the flow returns silently like Esc: the outcomes of
+    /// the packages that already completed are still returned so the outcome table renders, and nothing is
+    /// shown when none completed.
     /// </summary>
     public static UiResult Summarize(SoftwareOperationKind kind, PackageBatchResult batch)
     {
@@ -146,17 +148,11 @@ public sealed class PackageOperations(
 
         if (batch.Cancelled)
         {
-            string message = $"{action} cancelada: {outcomes.Count} de {batch.Requested} pacote(s) concluídos";
-            if (failed > 0)
-            {
-                message += $" ({succeeded} com sucesso, {failed} com falha)";
-            }
-
-            return new UiResult
-            {
-                Information = message + ".",
-                ItemOutcomes = outcomes,
-            };
+            // Silent return: the completed outcomes render their table (with the usual pause), and a batch
+            // cancelled before any package completed has nothing to show — no message, no pause.
+            return outcomes.Count == 0
+                ? UiResult.Nothing()
+                : new UiResult { ItemOutcomes = outcomes };
         }
 
         if (failed == 0)

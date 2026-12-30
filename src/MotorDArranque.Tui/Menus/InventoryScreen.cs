@@ -31,9 +31,9 @@ public enum InventoryLoadSource
 /// <para>
 /// Cancelling the load (Ctrl+C / "q" on the cancellable progress in <see cref="InventoryLoader"/>) throws
 /// <see cref="OperationCanceledException"/> out of this flow before anything is cached, and
-/// <see cref="MainMenu"/> turns it into the "Operação cancelada." notice — no partial snapshot is written.
-/// Cancelling an upgrade/uninstall batch is handled inside <see cref="PackageOperations"/> and returns a
-/// summary of the packages that completed.
+/// <see cref="MainMenu"/> returns silently to the menu — no notice and no partial snapshot.
+/// Cancelling an upgrade/uninstall batch is handled inside <see cref="PackageOperations"/> and returns the
+/// outcomes of the packages that completed, with no cancellation message.
 /// </para>
 /// <para>
 /// Everything happens inside this one flow — there is no recursion back into the inventory from an
