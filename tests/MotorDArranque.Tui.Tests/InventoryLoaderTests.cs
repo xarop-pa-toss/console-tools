@@ -3,8 +3,12 @@ using MotorDArranque.Core.Jobs;
 using MotorDArranque.Core.Results;
 using MotorDArranque.Core.Software;
 using MotorDArranque.Core.Tools;
+using MotorDArranque.Tui.Cancellation;
 using MotorDArranque.Tui.Menus;
 using MotorDArranque.Tui.Tests.TestSupport;
+using Spectre.Console;
+using Spectre.Console.Rendering;
+using Spectre.Console.Testing;
 
 namespace MotorDArranque.Tui.Tests;
 
@@ -13,6 +17,7 @@ namespace MotorDArranque.Tui.Tests;
 /// decides how many packages a load asks winget about (the bug was that every load resolved all ~116 exported
 /// packages even when the view only showed the ~9 proven ones).
 /// </summary>
+[Collection("AnsiConsole")]
 public class InventoryLoaderTests
 {
     /// <summary>
@@ -145,9 +150,11 @@ public class InventoryLoaderTests
     {
         string label = InventoryLoader.ProgressLabel(scopedLookup: true, completed: 3, total: 9);
 
+        // The cancel hint is not part of the label: it renders on its own line below the progress.
         Assert.Equal(
-            "A verificar actualizações dos pacotes instalados por WinGet/Loja... (3/9) · q / Ctrl+C cancela",
+            "A verificar actualizações dos pacotes instalados por WinGet/Loja... (3/9)",
             label);
+        Assert.DoesNotContain(OperationCanceller.CancelHint, label);
     }
 
     [Fact]
@@ -155,14 +162,106 @@ public class InventoryLoaderTests
     {
         string label = InventoryLoader.ProgressLabel(scopedLookup: false, completed: 3, total: 9);
 
-        Assert.Equal("A verificar actualizações... (3/9) · q / Ctrl+C cancela", label);
+        Assert.Equal("A verificar actualizações... (3/9)", label);
+        Assert.DoesNotContain(OperationCanceller.CancelHint, label);
     }
 
     [Fact]
-    public void InitialProgressLabel_CarriesTheCancelHint()
+    public void InitialProgressLabel_IsTheCleanDescriptionWithoutTheCancelHint()
     {
-        Assert.Equal(
-            "A obter a lista de programas instalados... · q / Ctrl+C cancela",
-            InventoryLoader.InitialProgressLabel);
+        Assert.Equal("A obter a lista de programas instalados...", InventoryLoader.InitialProgressLabel);
+        Assert.DoesNotContain(OperationCanceller.CancelHint, InventoryLoader.InitialProgressLabel);
+    }
+
+    // ---------------------------------------------------------------- cancel hint below the progress line
+
+    private static ProgressTask NewTask(string description)
+        => new(0, description, maxValue: 1, autoStart: true, TimeProvider.System);
+
+    [Fact]
+    public void WithCancelHintBelow_PutsTheHintOnItsOwnLineUnderTheProgress()
+    {
+        var console = new TestConsole();
+        console.Profile.Width = 200;
+        ProgressTask task = NewTask("A obter a lista de programas instalados...");
+
+        IRenderable renderable = InventoryLoader.WithCancelHintBelow(
+            new Markup("A obter a lista de programas instalados..."),
+            [task]);
+        console.Write(renderable);
+
+        string[] lines = console.Output.Replace("\r\n", "\n").Split('\n');
+        Assert.Equal("A obter a lista de programas instalados...", lines[0].Trim());
+        Assert.Equal(OperationCanceller.CancelHint, lines[1].Trim());
+    }
+
+    [Fact]
+    public void WithCancelHintBelow_DropsTheHintOnceEveryTaskFinished()
+    {
+        var console = new TestConsole();
+        console.Profile.Width = 200;
+        ProgressTask task = NewTask("A obter a lista de programas instalados...");
+        task.StopTask();
+
+        IRenderable renderable = InventoryLoader.WithCancelHintBelow(
+            new Markup("A obter a lista de programas instalados..."),
+            [task]);
+        console.Write(renderable);
+
+        Assert.DoesNotContain(OperationCanceller.CancelHint, console.Output);
+    }
+
+    [Fact]
+    public async Task LoadFullAsync_RendersTheHintBelowEachPhaseAndDropsItWithTheProgress()
+    {
+        using var host = new TestConsoleHost();
+        var viewOptions = new InventoryViewOptions { Mode = InventoryFilterMode.ManagedByWingetOrStore };
+        var tool = new FakeSoftwareTool
+        {
+            InventoryHandler = async (_, progress, cancellationToken) =>
+            {
+                progress?.Report(new ToolProgress { Message = "export" });
+                await Task.Delay(400, cancellationToken); // let the live progress render at least once
+                progress?.Report(new ToolProgress
+                {
+                    Message = "lookup",
+                    PackageId = "Git.Git",
+                    Completed = 1,
+                    Total = 2,
+                });
+                await Task.Delay(400, cancellationToken);
+                return OperationResult<SoftwareState>.Success(new SoftwareState
+                {
+                    ToolId = "fake",
+                    CapturedAt = DateTimeOffset.UtcNow,
+                });
+            },
+        };
+        var loader = new InventoryLoader(tool, NullLogger<InventoryLoader>.Instance, viewOptions, TestCanceller.Quiet());
+
+        OperationResult<SoftwareState> result = await loader.LoadFullAsync();
+
+        Assert.True(result.IsSuccess);
+        string output = host.Console.Output;
+        string[] lines = output.Replace("\r\n", "\n").Split('\n');
+
+        // Initial (indeterminate) phase: clean description line, hint on the line below it.
+        int description = Array.FindIndex(
+            lines,
+            line => line.Contains("A obter a lista de programas instalados...", StringComparison.Ordinal));
+        Assert.True(description >= 0, "the initial progress description was never rendered");
+        Assert.DoesNotContain(OperationCanceller.CancelHint, lines[description]);
+        Assert.Equal(OperationCanceller.CancelHint, lines[description + 1].Trim());
+
+        // Counted phase: the label states the count, the hint is still a separate line below.
+        int counted = Array.FindIndex(
+            lines,
+            line => line.Contains("A verificar actualizações... (1/2)", StringComparison.Ordinal));
+        Assert.True(counted >= 0, "the counted lookup label was never rendered");
+        Assert.DoesNotContain(OperationCanceller.CancelHint, lines[counted]);
+        Assert.Contains(lines.Skip(counted + 1), line => line.Trim() == OperationCanceller.CancelHint);
+
+        // The hint is never appended inline to a label.
+        Assert.DoesNotContain($" · {OperationCanceller.CancelHint}", output);
     }
 }

@@ -5,6 +5,7 @@ using MotorDArranque.Core.Tools;
 using MotorDArranque.Tui.Cancellation;
 using MotorDArranque.Tui.Utils;
 using Spectre.Console;
+using Spectre.Console.Rendering;
 
 namespace MotorDArranque.Tui.Menus;
 
@@ -30,7 +31,9 @@ namespace MotorDArranque.Tui.Menus;
 /// <para>
 /// The load runs inside an <see cref="OperationScope"/>: Ctrl+C or "q" cancels it (Core kills the running
 /// winget child and throws <see cref="OperationCanceledException"/>), so no partial snapshot is returned
-/// and the caller writes nothing to the cache. The progress labels carry the cancel hint.
+/// and the caller writes nothing to the cache. The progress descriptions stay clean (what is being fetched,
+/// then the counted lookup); the cancel hint is rendered as its own line underneath the progress through
+/// <see cref="WithCancelHintBelow"/>, and disappears with the progress when the load ends.
 /// </para>
 /// </remarks>
 public sealed class InventoryLoader(
@@ -40,11 +43,11 @@ public sealed class InventoryLoader(
     OperationCanceller canceller)
 {
     /// <summary>
-    /// Description of the first (indeterminate) progress task: says what is being fetched and that the
-    /// wait can be cancelled.
+    /// Description of the first (indeterminate) progress task: says what is being fetched. The cancel hint
+    /// is not part of the label — it renders on its own line below the progress (see
+    /// <see cref="WithCancelHintBelow"/>).
     /// </summary>
-    internal static string InitialProgressLabel =>
-        OperationCanceller.WithHint("A obter a lista de programas instalados...");
+    internal static string InitialProgressLabel => "A obter a lista de programas instalados...";
 
     /// <summary>
     /// Maps the operator's radio filter to the Core inventory request. "Installed by WinGet/Store" narrows the
@@ -67,14 +70,31 @@ public sealed class InventoryLoader(
 
     /// <summary>
     /// Label for the counted progress task, naming the lookup scope so the wait states what is being
-    /// checked, and carrying the cancel hint.
+    /// checked. The cancel hint is not appended here; it renders on its own line below the progress.
     /// </summary>
-    internal static string ProgressLabel(bool scopedLookup, int completed, int total)
+    internal static string ProgressLabel(bool scopedLookup, int completed, int total) => scopedLookup
+        ? $"A verificar actualizações dos pacotes instalados por WinGet/Loja... ({completed}/{total})"
+        : $"A verificar actualizações... ({completed}/{total})";
+
+    /// <summary>
+    /// Progress render hook: keeps the task rows as they are and adds the cancel hint as its own line
+    /// underneath them while a task is still running. Once every task finished it returns the progress
+    /// renderable untouched, so the hint disappears with the progress instead of lingering as a separate
+    /// line. The hint text goes through <see cref="Markup.Escape"/> like every other markup literal.
+    /// </summary>
+    internal static IRenderable WithCancelHintBelow(IRenderable progress, IReadOnlyList<ProgressTask> tasks)
     {
-        string label = scopedLookup
-            ? $"A verificar actualizações dos pacotes instalados por WinGet/Loja... ({completed}/{total})"
-            : $"A verificar actualizações... ({completed}/{total})";
-        return OperationCanceller.WithHint(label);
+        ArgumentNullException.ThrowIfNull(progress);
+        ArgumentNullException.ThrowIfNull(tasks);
+
+        if (tasks.All(task => task.IsFinished))
+        {
+            return progress;
+        }
+
+        return new Rows(
+            progress,
+            new Markup($"[grey]{Markup.Escape(OperationCanceller.CancelHint)}[/]"));
     }
 
     /// <summary>
@@ -99,6 +119,7 @@ public sealed class InventoryLoader(
         await AnsiConsole.Progress()
             .AutoClear(false)
             .Columns(new TaskDescriptionColumn(), new ProgressBarColumn(), new PercentageColumn(), new SpinnerColumn())
+            .UseRenderHook(WithCancelHintBelow)
             .StartAsync(async context =>
             {
                 ProgressTask task = context.AddTask(
