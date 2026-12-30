@@ -19,10 +19,11 @@ namespace MotorDArranque.Tui.Presentation;
 /// </description></item>
 /// <item><description>
 /// <c>TextPrompt</c> and <c>ConfirmationPrompt</c> have no Esc handling at all (their input loop ignores
-/// Escape). <c>TextAsync</c>/<c>ConfirmAsync</c>/<c>ConfirmOrCancelledAsync</c> register a
-/// <see cref="PromptCancelMode.Cancellation"/> scope, so Ctrl+C cancels the prompt token: Spectre stops
-/// waiting on the console and throws <see cref="OperationCanceledException"/>, which the helper maps to the
-/// caller's back value. A cancelled app token still propagates — only an operator interrupt becomes "back".
+/// Escape). <c>TextAsync</c>/<c>TextOrCancelledAsync</c>/<c>ConfirmAsync</c>/<c>ConfirmOrCancelledAsync</c>
+/// register a <see cref="PromptCancelMode.Cancellation"/> scope, so Ctrl+C cancels the prompt token: Spectre
+/// stops waiting on the console and throws <see cref="OperationCanceledException"/>, which the helper maps to
+/// the caller's back value (empty string, or <c>null</c> when the caller must distinguish cancel from an
+/// empty answer). A cancelled app token still propagates — only an operator interrupt becomes "back".
 /// </description></item>
 /// </list>
 /// </para>
@@ -75,6 +76,32 @@ internal static class UiPrompt
         {
             // The operator's Ctrl+C at a text prompt is "back", not a failure and not an exit.
             return string.Empty;
+        }
+    }
+
+    /// <summary>
+    /// Runs a text prompt where Ctrl+C is distinguishable from an empty answer: returns <c>null</c> when the
+    /// operator cancelled the prompt (Ctrl+C gives back the previous step) and the typed text otherwise.
+    /// Used where an empty answer has its own meaning (for example "clear the search") and cancelling must
+    /// leave the current state untouched. A cancelled app token still propagates.
+    /// </summary>
+    public static async Task<string?> TextOrCancelledAsync(
+        OperationCanceller canceller,
+        TextPrompt<string> prompt,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(canceller);
+        ArgumentNullException.ThrowIfNull(prompt);
+
+        using PromptScope scope = canceller.BeginPrompt(PromptCancelMode.Cancellation, cancellationToken);
+        try
+        {
+            return await AnsiConsole.PromptAsync(prompt, scope.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (scope.CancelledByInterrupt && !cancellationToken.IsCancellationRequested)
+        {
+            // The operator's Ctrl+C at a text prompt is "back", not a failure and not an exit.
+            return null;
         }
     }
 

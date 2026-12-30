@@ -111,6 +111,36 @@ public class PromptCancellationTests
     }
 
     [Fact]
+    public async Task TextPromptOrCancelled_CtrlC_ReturnsNull()
+    {
+        using var host = new TestConsoleHost();
+        (CancellableTestInput input, ManualInterruptSource interrupts, OperationCanceller canceller) =
+            ArrangeWithCancellableConsole(host);
+        using IDisposable subscription = canceller.AttachToConsole();
+
+        Task<string?> prompt = UiPrompt.TextOrCancelledAsync(
+            canceller,
+            new TextPrompt<string>("Pesquisar?").AllowEmpty());
+        await input.Waiting.WaitAsync(Timeout);
+        interrupts.Raise();
+
+        Assert.Null(await prompt.WaitAsync(Timeout));
+    }
+
+    [Fact]
+    public async Task TextPromptOrCancelled_EmptyAnswer_ReturnsEmptyStringNotEmptyNull()
+    {
+        using var host = new TestConsoleHost();
+        host.Console.Input.PushKey(ConsoleKey.Enter);
+
+        string? answer = await UiPrompt.TextOrCancelledAsync(
+            TestCanceller.Quiet(),
+            new TextPrompt<string>("Pesquisar?").AllowEmpty());
+
+        Assert.Equal(string.Empty, answer);
+    }
+
+    [Fact]
     public async Task ConfirmPrompt_CtrlC_ReturnsNullSoTheCallerNeverMistakesItForYes()
     {
         using var host = new TestConsoleHost();

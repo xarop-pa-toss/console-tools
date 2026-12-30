@@ -45,6 +45,16 @@ public enum InventoryLoadSource
 /// caption, the footer, the log line and the empty-result message.
 /// </para>
 /// <para>
+/// A fuzzy search (<see cref="FuzzySearch"/>) can narrow the filtered list on top of the view filter: the
+/// "Pesquisar na lista…" action asks for a query (Ctrl+C backs out with the search unchanged, an empty query
+/// clears it) and the rendered list states the active query and the <c>N de M</c> match count. The search
+/// narrows both the table and the packages offered by the Actualizar / Desinstalar checklists. Each checklist
+/// additionally asks for a query before the multi-select prompt (empty = all candidates, Ctrl+C = back to
+/// the list) so the operator can type a few letters and pick only the fuzzy-matched packages, ranked by
+/// match quality; the Actualizar checklist still excludes packages with no available update (see
+/// <see cref="SelectionCandidates"/>).
+/// </para>
+/// <para>
 /// Once loaded, the screen loops on the rendered list: the action prompt exposes "Voltar ao menu principal"
 /// (and Esc) and the selection prompt states on-prompt that Esc returns to the list — both back paths keep
 /// the snapshot already in memory, so going back never triggers another winget run. The "Actualizar"
@@ -70,6 +80,8 @@ public sealed class InventoryScreen(
     {
         Upgrade,
         Uninstall,
+        Search,
+        ClearSearch,
         Back,
     }
 
@@ -124,16 +136,44 @@ public sealed class InventoryScreen(
                 "Altere os filtros no menu principal para os ver.");
         }
 
+        // Active fuzzy search over the already-filtered list; null means no search. It composes with the view
+        // filter (applied above) and narrows both the rendered table and the operation checklists below.
+        string? searchQuery = null;
+
         // The list stays loaded in memory for the whole loop: going back from a selection prompt re-renders
         // the same snapshot (no winget run) and the operator keeps the list they were working on.
         while (true)
         {
-            RenderList(items, state, hidden, total);
+            IReadOnlyList<SoftwareItem> displayed = FuzzySearch.Filter(items, searchQuery);
+            if (searchQuery is not null)
+            {
+                logger.LogInformation(
+                    "Inventory: search '{Query}' shows {Shown} of {Filtered} filtered package(s).",
+                    searchQuery,
+                    displayed.Count,
+                    items.Count);
+            }
 
-            InventoryAction action = UiPrompt.Select(canceller, CreateActionPrompt());
+            RenderList(displayed, state, hidden, total, items.Count, searchQuery);
+
+            InventoryAction action = UiPrompt.Select(canceller, CreateActionPrompt(searchQuery));
             if (action == InventoryAction.Back)
             {
                 return UiResult.Nothing();
+            }
+
+            if (action == InventoryAction.Search)
+            {
+                // Ctrl+C at the search prompt leaves the current search untouched; both paths return to the list.
+                searchQuery = await PromptSearchAsync(searchQuery, cancellationToken);
+                continue;
+            }
+
+            if (action == InventoryAction.ClearSearch)
+            {
+                logger.LogInformation("Inventory: search cleared.");
+                searchQuery = null;
+                continue;
             }
 
             SoftwareOperationKind kind = ToKind(action);
@@ -142,7 +182,7 @@ public sealed class InventoryScreen(
             // list with no updates has nothing to check and is reported instead of rendering a blank
             // checklist. "Desinstalar" keeps the whole filtered list, so it can only be empty when the
             // filter hid everything (already handled above, before the loop).
-            IReadOnlyList<SoftwareItem> candidates = SelectionCandidates(items, kind);
+            IReadOnlyList<SoftwareItem> candidates = SelectionCandidates(displayed, kind);
             if (candidates.Count == 0)
             {
                 logger.LogInformation(
@@ -150,14 +190,52 @@ public sealed class InventoryScreen(
                     kind,
                     mode,
                     updatesOnly ? "on" : "off");
-                return UiResult.Ok(kind == SoftwareOperationKind.Upgrade
+                string message = kind == SoftwareOperationKind.Upgrade
                     ? $"Não há actualizações disponíveis nesta lista ({InventoryFilter.Summary(viewOptions)})."
-                    : $"Não há pacotes para desinstalar nesta lista ({InventoryFilter.Summary(viewOptions)}).");
+                    : $"Não há pacotes para desinstalar nesta lista ({InventoryFilter.Summary(viewOptions)}).";
+                if (searchQuery is not null)
+                {
+                    // The search narrowed the list (or the search only matched non-updatable packages):
+                    // explain and stay on the list so the operator can clear or change the search.
+                    ShowInfo(
+                        $"{message} A pesquisa activa ('{searchQuery}') limita a lista mostrada.");
+                    continue;
+                }
+
+                return UiResult.Ok(message);
+            }
+
+            // Checklist search: the operator types a query to narrow the candidates before choosing. Empty
+            // means every candidate; Ctrl+C returns to the list. The candidates were already narrowed by
+            // SelectionCandidates above (Actualizar excludes packages without an available update), so the
+            // fuzzy search only ever narrows that set.
+            string? typedQuery = await UiPrompt.TextOrCancelledAsync(
+                canceller,
+                CreateChecklistSearchPrompt(kind),
+                cancellationToken);
+            if (typedQuery is null)
+            {
+                logger.LogInformation("Inventory: {Kind} checklist search cancelled; back to the list.", kind);
+                continue;
+            }
+
+            string checklistQuery = typedQuery.Trim();
+            IReadOnlyList<SoftwareItem> offered = checklistQuery.Length == 0
+                ? candidates
+                : FuzzySearch.Filter(candidates, checklistQuery);
+            if (offered.Count == 0)
+            {
+                logger.LogInformation(
+                    "Inventory: {Kind} checklist search '{Query}' matched no candidate.",
+                    kind,
+                    checklistQuery);
+                ShowInfo($"Nenhum pacote corresponde a '{checklistQuery}' nesta lista.");
+                continue;
             }
 
             // An empty result means the operator left the prompt with Esc / Ctrl+C ("voltar à lista") or
             // confirmed nothing: both go back to the list instead of closing the flow.
-            List<SoftwareItem> selected = UiPrompt.MultiSelect(canceller, CreateSelectionPrompt(kind, candidates));
+            List<SoftwareItem> selected = UiPrompt.MultiSelect(canceller, CreateSelectionPrompt(kind, offered));
             if (selected.Count == 0)
             {
                 logger.LogInformation("Inventory: {Kind} returned to the list without a selection.", kind);
@@ -182,19 +260,65 @@ public sealed class InventoryScreen(
         }
     }
 
-    private void RenderList(IReadOnlyList<SoftwareItem> items, SoftwareState state, int hidden, int total)
+    private async Task<string?> PromptSearchAsync(string? activeQuery, CancellationToken cancellationToken)
+    {
+        string? typed = await UiPrompt.TextOrCancelledAsync(
+            canceller,
+            CreateSearchPrompt(activeQuery),
+            cancellationToken);
+        if (typed is null)
+        {
+            // Ctrl+C at the search prompt: back to the list with the active search unchanged.
+            logger.LogInformation("Inventory: search prompt cancelled; back to the list.");
+            return activeQuery;
+        }
+
+        string trimmed = typed.Trim();
+        if (trimmed.Length == 0)
+        {
+            logger.LogInformation("Inventory: search cleared (empty query).");
+            return null;
+        }
+
+        logger.LogInformation("Inventory: search set to '{Query}'.", trimmed);
+        return trimmed;
+    }
+
+    private void RenderList(
+        IReadOnlyList<SoftwareItem> displayed,
+        SoftwareState state,
+        int hidden,
+        int total,
+        int filteredCount,
+        string? searchQuery)
     {
         AnsiConsole.WriteLine();
-        AnsiConsole.Write(Tables.Inventory(items, InventoryFilter.CaptionNote(viewOptions)));
+
+        // The caption states the active view filter (and the active search when there is one) so the table
+        // is never silently narrowed. TableTitle renders its caption as markup, so the operator's query is
+        // escaped like every other dynamic value.
+        string captionNote = searchQuery is null
+            ? InventoryFilter.CaptionNote(viewOptions)
+            : $"{InventoryFilter.CaptionNote(viewOptions)} · pesquisa: '{Markup.Escape(searchQuery)}'";
+        AnsiConsole.Write(Tables.Inventory(displayed, captionNote));
         AnsiConsole.WriteLine();
 
         AnsiConsole.MarkupLine(
             $"[grey]Filtro activo: {Markup.Escape(InventoryFilter.Summary(viewOptions))} — " +
             $"{hidden} de {total} pacote(s) oculto(s). Altere os filtros no menu principal.[/]");
 
+        if (searchQuery is not null)
+        {
+            // Active search indicator: the query and how many of the filtered packages match it.
+            AnsiConsole.MarkupLine(
+                $"[grey]Pesquisa activa: '{Markup.Escape(searchQuery)}' — " +
+                $"{displayed.Count} de {filteredCount} pacote(s) correspondem. " +
+                "Pesquise vazio ou escolha \"Limpar pesquisa\" para limpar.[/]");
+        }
+
         // The coverage summary rides the timestamp line: one short line, and it is the same for a fresh load
         // and for the cached "last list" because it is derived from the snapshot itself.
-        string coverageSummary = InventoryCoverage.Summary(items) is { } summary
+        string coverageSummary = InventoryCoverage.Summary(displayed) is { } summary
             ? $" · {summary}"
             : string.Empty;
         AnsiConsole.MarkupLine(
@@ -203,32 +327,97 @@ public sealed class InventoryScreen(
         // Only shown when some package on screen has no verified available version (out of the lookup scope,
         // or the lookup failed): those rows stay neutral in the Disponível colour and must not be read as
         // up to date.
-        if (InventoryCoverage.FooterNote(items) is { } coverage)
+        if (InventoryCoverage.FooterNote(displayed) is { } coverage)
         {
             AnsiConsole.MarkupLine($"[grey]{Markup.Escape(coverage)}[/]");
+        }
+
+        if (searchQuery is not null && displayed.Count == 0)
+        {
+            AnsiConsole.MarkupLine(
+                $"[yellow]Nenhum pacote corresponde à pesquisa '{Markup.Escape(searchQuery)}' " +
+                $"({displayed.Count} de {filteredCount} pacote(s)).[/]");
         }
 
         AnsiConsole.WriteLine();
     }
 
+    private static void ShowInfo(string message)
+    {
+        AnsiConsole.WriteLine();
+        Panels.Info(message);
+        AnsiConsole.WriteLine();
+    }
+
     /// <summary>
     /// Builds the operation prompt. "Voltar ao menu principal" is a visible choice and Esc is wired to the
-    /// same result, so leaving the flow never depends on guessing a key.
+    /// same result, so leaving the flow never depends on guessing a key. "Pesquisar na lista…" is always
+    /// offered; "Limpar pesquisa" appears only while a search is active.
     /// </summary>
-    internal static SelectionPrompt<InventoryAction> CreateActionPrompt()
+    internal static SelectionPrompt<InventoryAction> CreateActionPrompt(string? activeQuery = null)
     {
+        bool searching = !string.IsNullOrWhiteSpace(activeQuery);
+
+        var choices = new List<InventoryAction>
+        {
+            InventoryAction.Upgrade,
+            InventoryAction.Uninstall,
+            InventoryAction.Search,
+        };
+        if (searching)
+        {
+            choices.Add(InventoryAction.ClearSearch);
+        }
+
+        choices.Add(InventoryAction.Back);
+
+        string hint = searching
+            ? "\"Pesquisar na lista\" muda a pesquisa; \"Limpar pesquisa\" mostra a lista filtrada inteira; Esc volta ao menu principal."
+            : "Actualizar ou desinstalar pacotes desta lista; Esc volta ao menu principal.";
+
         var prompt = new SelectionPrompt<InventoryAction>()
             .Title(
                 "[bold]Operação[/]\n" +
-                "[grey]Actualizar ou desinstalar pacotes desta lista; Esc volta ao menu principal.[/]")
+                (searching ? $"[grey]Pesquisa activa: '{Markup.Escape(activeQuery!)}'[/]\n" : string.Empty) +
+                $"[grey]{Markup.Escape(hint)}[/]")
             .PageSize(10)
-            .AddChoices(InventoryAction.Upgrade, InventoryAction.Uninstall, InventoryAction.Back)
+            .AddChoices(choices)
             .UseConverter(ActionLabel)
             .HighlightStyle(Styles.Highlight)
             .AddCancelResult(InventoryAction.Back);
 
         return prompt;
     }
+
+    /// <summary>
+    /// Prompt asking for the inventory search query. A <see cref="TextPrompt{T}"/> has no Esc handling, so
+    /// the prompt names both ways back to the list on the prompt itself: an empty answer clears the search,
+    /// Ctrl+C cancels the prompt and keeps the current search (see <see cref="UiPrompt.TextOrCancelledAsync"/>).
+    /// </summary>
+    internal static TextPrompt<string> CreateSearchPrompt(string? activeQuery = null)
+    {
+        string title = "[bold]Pesquisar na lista[/] [grey](subsequência do nome ou id · vazio limpa a pesquisa · Ctrl+C volta à lista)[/]";
+        if (!string.IsNullOrWhiteSpace(activeQuery))
+        {
+            title += $" [grey](pesquisa activa: '{Markup.Escape(activeQuery)}')[/]";
+        }
+
+        return new TextPrompt<string>(title + ":")
+            .AllowEmpty()
+            .PromptStyle(Styles.Accent);
+    }
+
+    /// <summary>
+    /// Prompt asking for the checklist search query (Actualizar / Desinstalar): an empty answer keeps every
+    /// candidate and Ctrl+C returns to the list. The offered packages are then narrowed with
+    /// <see cref="FuzzySearch"/> before the multi-select prompt.
+    /// </summary>
+    internal static TextPrompt<string> CreateChecklistSearchPrompt(SoftwareOperationKind kind)
+        => new TextPrompt<string>(
+                $"[bold]Pesquisar pacotes a {Verb(kind)}[/] " +
+                "[grey](subsequência do nome ou id · vazio mostra todos · Ctrl+C volta à lista)[/]:")
+            .AllowEmpty()
+            .PromptStyle(Styles.Accent);
 
     /// <summary>
     /// Builds the multi-select prompt. Esc is wired to "no selection", which the caller treats as "voltar à
@@ -240,15 +429,16 @@ public sealed class InventoryScreen(
         SoftwareOperationKind kind,
         IReadOnlyList<SoftwareItem> items)
     {
+        IReadOnlyList<SoftwareItem> candidates = SelectionCandidates(items, kind);
         var prompt = new MultiSelectionPrompt<SoftwareItem>()
             .Title(
-                $"[bold]Seleccione os pacotes a {Verb(kind)}[/]\n" +
+                $"[bold]Seleccione os pacotes a {Verb(kind)} ({candidates.Count})[/]\n" +
                 "[grey]Esc volta à lista (a lista mantém-se, sem recarregar).[/]")
             .NotRequired()
             .PageSize(25)
             .UseConverter(ChoiceLabels.Installed)
             .HighlightStyle(Styles.Highlight)
-            .AddChoices(SelectionCandidates(items, kind))
+            .AddChoices(candidates)
             .AddCancelResult(new List<SoftwareItem>());
 
         prompt.InstructionsText = "[grey]Espaço = marcar/desmarcar · Enter = confirmar · Esc = voltar à lista[/]";
@@ -305,6 +495,8 @@ public sealed class InventoryScreen(
     {
         InventoryAction.Upgrade => "Actualizar",
         InventoryAction.Uninstall => "Desinstalar",
+        InventoryAction.Search => "Pesquisar na lista…",
+        InventoryAction.ClearSearch => "Limpar pesquisa",
         _ => "Voltar ao menu principal",
     };
 
