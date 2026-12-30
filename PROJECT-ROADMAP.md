@@ -9,6 +9,10 @@
 - **Progress (2026-12-28):** Phase 0 ✅, Phase 1 ✅, Phase 1.5 ✅. Build 0 warnings /
   0 errors; 225 tests green (160 Core, 65 Tui). Next: **Phase 2 (agent runtime)** —
   open decisions D2 (agent form), D3 (transport/auth), D5 (winget execution identity).
+- **Progress (2026-12-30):** Phase 1.5 follow-ups ✅ (filters, fuzzy search,
+  Ctrl+C cancel/back, search-based install; 426 tests green). Design for
+  packages & tools: **`docs/PACKAGES-AND-TOOLS.md`** — Phase 1.6 added; open
+  design decisions P-1..P-4 there.
 - Owner: operator (Ricardo). Maintained by the CEO role.
 - Nothing in this file is code. Code is dispatched only after the intent and the
   relevant decision are confirmed.
@@ -221,6 +225,23 @@ not reuse.
 - **Exit:** all three work in the TUI; build/tests green; Core additions tested;
   Core still UI-free.
 
+### Phase 1.6 — Pacotes store + Ferramentas catalog *(design: `docs/PACKAGES-AND-TOOLS.md`)*
+- **Pacotes de Programas:** durable manifest store (`%LOCALAPPDATA%\MotorDArranque\packages\`),
+  list/view/install-locally/delete in the Pacotes section; schema v1 (+ optional
+  `description`); existing create/import/export preserved.
+- **Ferramentas (new main-menu section):** local tool-definition catalog
+  (`%LOCALAPPDATA%\MotorDArranque\tools\*.tool.json`), seeded with the TeleDroid
+  descriptor; list/detail/import/delete; "Enviar instalação ao agente…" wired in Phase 3.
+- **Core:** `ToolPackage` + `ToolArtifact` models (JSON round-trip/validation tests),
+  `ToolManagement` constants (`agent.tools` / `tools.install` / `tools.remove`,
+  manifest argument), package manifest description + validation helpers.
+- **Contract for sending (used in Phase 3):** Pacote → one `software.install` job per
+  package against the agent's advertised software tool (capability `software`);
+  Ferramenta → `agent.tools` / `tools.install` job carrying the tool-manifest JSON.
+- **Exit:** packages persist across temp cleanup and can be listed/installed locally;
+  Ferramentas lists the TeleDroid definition; Core tool-manifest models tested;
+  build/tests green.
+
 ### Phase 2 — Agent runtime
 - Service host (or chosen D2 form), local job queue, inventory snapshot, result
   persistence, job state machine.
@@ -243,8 +264,12 @@ not reuse.
 ### Phase 3 — Controller ↔ agent transport + Windows auth
 - Implement chosen D3 transport; authorize allowlist; controller "clients" view
   with reachability indicators; dispatch job, collect result.
+- Controller send flows: **Pacote → agente** (one `software.install` job per
+  package on the agent's advertised software tool) and **Ferramenta → agente**
+  (`agent.tools` / `tools.install` job with the tool-manifest JSON; agent verifies
+  sha256, extracts, registers, advertises the capability).
 - **Exit:** from controller: see client inventory, submit a job, receive result;
-  a non-allowlisted principal is rejected.
+  send a Pacote and a Ferramenta to an agent; a non-allowlisted principal is rejected.
 
 ### Phase 4 — Desired-state packages (the actual payoff)
 - Package manifest; assignments to client/group; diff actual vs desired;
