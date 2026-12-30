@@ -20,7 +20,7 @@ namespace MotorDArranque.Tui.Menus;
 /// <see cref="ISoftwareTool"/> — the TUI has no winget command line of its own.
 /// </para>
 /// <para>
-/// The batch runs inside an <see cref="OperationScope"/>: Ctrl+C or "q" cancels it (the status text carries
+/// The batch runs inside an <see cref="OperationScope"/>: Ctrl+C cancels it (the status text carries
 /// the cancel hint) and the batch stops between packages — or mid-package, where Core's process runner
 /// kills the child tree. Cancellation keeps the outcomes already produced and returns a
 /// <see cref="PackageBatchResult"/> with <see cref="PackageBatchResult.Cancelled"/> set; the interrupted
@@ -55,7 +55,7 @@ public sealed class PackageOperations(
             .Spinner(Spinner.Known.Dots)
             .StartAsync(StatusText(kind), async context =>
             {
-                await using OperationScope scope = canceller.Begin(cancellationToken);
+                using OperationScope scope = canceller.Begin(cancellationToken);
                 batch = await RunBatchAsync(
                     kind,
                     requests,

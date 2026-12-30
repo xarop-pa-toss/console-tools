@@ -29,7 +29,7 @@ namespace MotorDArranque.Tui.Menus;
 /// keeps every package.
 /// </para>
 /// <para>
-/// The load runs inside an <see cref="OperationScope"/>: Ctrl+C or "q" cancels it (Core kills the running
+/// The load runs inside an <see cref="OperationScope"/>: Ctrl+C cancels it (Core kills the running
 /// winget child and throws <see cref="OperationCanceledException"/>), so no partial snapshot is returned
 /// and the caller writes nothing to the cache. The progress descriptions stay clean (what is being fetched,
 /// then the counted lookup); the cancel hint is rendered as its own line underneath the progress through
@@ -100,7 +100,7 @@ public sealed class InventoryLoader(
     /// <summary>
     /// Runs <see cref="ISoftwareTool.GetInventoryAsync"/> with available-version resolution enabled, scoped by
     /// the active view filter, and an indeterminate progress task that turns into a counted one once Core
-    /// reports a total (the total is Core's lookup scope, not the export size). Cancellation (Ctrl+C / "q")
+    /// reports a total (the total is Core's lookup scope, not the export size). Cancellation (Ctrl+C)
     /// propagates as <see cref="OperationCanceledException"/> and produces no snapshot.
     /// </summary>
     public async Task<OperationResult<SoftwareState>> LoadFullAsync(CancellationToken cancellationToken = default)
@@ -129,7 +129,7 @@ public sealed class InventoryLoader(
                 task.IsIndeterminate = true;
 
                 var progress = new InlineProgress<ToolProgress>(report => ApplyProgress(task, report, scopedLookup));
-                await using OperationScope scope = canceller.Begin(cancellationToken);
+                using OperationScope scope = canceller.Begin(cancellationToken);
                 result = await softwareTool.GetInventoryAsync(inventoryOptions, progress, scope.Token);
 
                 task.StopTask();

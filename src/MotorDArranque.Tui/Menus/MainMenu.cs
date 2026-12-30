@@ -20,7 +20,7 @@ namespace MotorDArranque.Tui.Menus;
 /// <para>
 /// Cancelling a flow is an operator action, not an exit, a failure or an announcement: an
 /// <see cref="OperationCanceledException"/> escaping a flow (for example an inventory load cancelled with
-/// Ctrl+C or "q") is logged and mapped to <see cref="UiResult.Nothing"/> — no panel, no message, no pause —
+/// Ctrl+C) is logged and mapped to <see cref="UiResult.Nothing"/> — no panel, no message, no pause —
 /// and the loop keeps running. Only a cancelled app-level token (or "Sair") leaves the loop.
 /// </para>
 /// <para>

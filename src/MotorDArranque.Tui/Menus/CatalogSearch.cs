@@ -9,7 +9,7 @@ namespace MotorDArranque.Tui.Menus;
 /// <summary>
 /// Runs one catalog search (<see cref="ISoftwareCatalog.SearchAsync"/>) under the shared live status: the
 /// status text carries the cancel hint and the search runs inside an <see cref="OperationScope"/>, so
-/// Ctrl+C or "q" cancels just that search.
+/// Ctrl+C cancels just that search.
 /// </summary>
 /// <remarks>
 /// Shared by the install flow and the package builder so both show the same cancellable progress and map
@@ -39,7 +39,7 @@ internal static class CatalogSearch
             .Spinner(Spinner.Known.Dots)
             .StartAsync(status, async _ =>
             {
-                await using OperationScope scope = canceller.Begin(cancellationToken);
+                using OperationScope scope = canceller.Begin(cancellationToken);
                 return await catalog.SearchAsync(
                     trimmed,
                     source: null,

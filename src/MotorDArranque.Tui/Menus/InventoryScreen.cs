@@ -29,7 +29,7 @@ public enum InventoryLoadSource
 /// </summary>
 /// <remarks>
 /// <para>
-/// Cancelling the load (Ctrl+C / "q" on the cancellable progress in <see cref="InventoryLoader"/>) throws
+/// Cancelling the load (Ctrl+C on the cancellable progress in <see cref="InventoryLoader"/>) throws
 /// <see cref="OperationCanceledException"/> out of this flow before anything is cached, and
 /// <see cref="MainMenu"/> returns silently to the menu — no notice and no partial snapshot.
 /// Cancelling an upgrade/uninstall batch is handled inside <see cref="PackageOperations"/> and returns the
@@ -174,7 +174,7 @@ public sealed class InventoryScreen(
             }
 
             IReadOnlyList<SoftwarePackageRequest> requests = selected.Select(ToRequest).ToList();
-            // Cancelling the batch (Ctrl+C / "q") is not an exception: the batch keeps the outcomes of the
+            // Cancelling the batch (Ctrl+C) is not an exception: the batch keeps the outcomes of the
             // packages that already completed and reports how many of the requested ones finished.
             PackageBatchResult batch = await packageOperations.RunAsync(kind, requests, cancellationToken);
 

@@ -2,8 +2,7 @@ namespace MotorDArranque.Tui.Cancellation;
 
 /// <summary>
 /// Owns the cancellation scopes of the TUI's long-running operations and turns the operator's interrupt
-/// gestures (Ctrl+C anywhere, or "q" while an operation runs) into cancellation of the active operation or
-/// the active prompt.
+/// gesture (Ctrl+C anywhere) into cancellation of the active operation or the active prompt.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -11,14 +10,14 @@ namespace MotorDArranque.Tui.Cancellation;
 /// <list type="bullet">
 /// <item><description>
 /// An <see cref="OperationScope"/> is opened by a long operation (inventory load, catalog search, package
-/// batch, export/import, startup checks) around the blocking call. While one is open, Ctrl+C (and the "q"
-/// key) cancels that operation only.
+/// batch, export/import, startup checks) around the blocking call. While one is open, Ctrl+C cancels that
+/// operation only.
 /// </description></item>
 /// <item><description>
 /// A <see cref="PromptScope"/> is opened by <c>UiPrompt</c> while a prompt owns the console. With no
 /// operation running, Ctrl+C behaves like Esc / back to the previous menu: a list prompt is cancelled with
 /// an injected Esc key, a text/confirm prompt through its cancellation token. Typing "q" in a prompt is
-/// ordinary text — the key watcher only runs for an operation.
+/// ordinary text — Ctrl+C is the only cancel gesture.
 /// </description></item>
 /// </list>
 /// </para>
@@ -31,12 +30,10 @@ namespace MotorDArranque.Tui.Cancellation;
 public sealed class OperationCanceller
 {
     /// <summary>Hint appended to live progress/status text while an operation can be cancelled.</summary>
-    public const string CancelHint = "q / Ctrl+C cancela";
+    public const string CancelHint = "Ctrl+C cancela";
 
-    private readonly ICancelKeyProbe _keyProbe;
     private readonly IConsoleInterruptSource _interruptSource;
     private readonly IConsoleInputInjector _inputInjector;
-    private readonly TimeSpan _pollInterval;
     private readonly object _gate = new();
     private readonly List<OperationScope> _active = [];
     private readonly List<PromptScope> _prompts = [];
@@ -44,45 +41,34 @@ public sealed class OperationCanceller
     /// <summary>
     /// Creates the canceller over the console abstractions.
     /// </summary>
-    /// <param name="keyProbe">Probe for the "q" cancel key (production: <see cref="ConsoleCancelKeyProbe"/>).</param>
     /// <param name="interruptSource">Source of Ctrl+C interrupts (production: <see cref="ConsoleInterruptSource"/>).</param>
     /// <param name="inputInjector">
     /// Injector that synthesises the Esc cancel gesture for the active list prompt
     /// (production: <see cref="WindowsConsoleInputInjector"/>).
     /// </param>
-    /// <param name="pollInterval">How often the "q" key is probed while an operation runs (default 50 ms).</param>
     public OperationCanceller(
-        ICancelKeyProbe keyProbe,
         IConsoleInterruptSource interruptSource,
-        IConsoleInputInjector inputInjector,
-        TimeSpan? pollInterval = null)
+        IConsoleInputInjector inputInjector)
     {
-        _keyProbe = keyProbe ?? throw new ArgumentNullException(nameof(keyProbe));
         _interruptSource = interruptSource ?? throw new ArgumentNullException(nameof(interruptSource));
         _inputInjector = inputInjector ?? throw new ArgumentNullException(nameof(inputInjector));
-        _pollInterval = pollInterval ?? TimeSpan.FromMilliseconds(50);
-        if (_pollInterval <= TimeSpan.Zero)
-        {
-            throw new ArgumentOutOfRangeException(nameof(pollInterval), _pollInterval, "The poll interval must be positive.");
-        }
     }
 
-    /// <summary>Formats live progress/status text with the cancel hint appended: <c>text · q / Ctrl+C cancela</c>.</summary>
+    /// <summary>Formats live progress/status text with the cancel hint appended: <c>text · Ctrl+C cancela</c>.</summary>
     public static string WithHint(string text) => $"{text} · {CancelHint}";
 
     /// <summary>
     /// Opens a cancellation scope for one operation, linked to <paramref name="cancellationToken"/> and to
-    /// the operator's interrupts. Dispose the scope when the operation ends (preferably with <c>await using</c>).
+    /// the operator's Ctrl+C interrupt. Dispose the scope when the operation ends (<c>using</c>).
     /// </summary>
     public OperationScope Begin(CancellationToken cancellationToken = default)
     {
-        var scope = new OperationScope(this, cancellationToken, _keyProbe, _pollInterval);
+        var scope = new OperationScope(this, cancellationToken);
         lock (_gate)
         {
             _active.Add(scope);
         }
 
-        scope.Start();
         return scope;
     }
 

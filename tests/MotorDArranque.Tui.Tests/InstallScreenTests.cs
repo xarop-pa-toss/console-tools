@@ -147,7 +147,7 @@ public class InstallScreenTests
         ItemOutcome outcome = Assert.Single(result.ItemOutcomes);
         Assert.Equal("Git.Git", outcome.Id);
         Assert.True(outcome.Succeeded);
-        Assert.Contains("q / Ctrl+C cancela", console.Output);
+        Assert.Contains("Ctrl+C cancela", console.Output);
         Assert.Contains("Programas a instalar (1)", console.Output);
     }
 
@@ -169,7 +169,7 @@ public class InstallScreenTests
                     ]));
                 }
 
-                // The operator presses Ctrl+C / "q" while the second search runs: Core throws OCE.
+                // The operator presses Ctrl+C while the second search runs: Core throws OCE.
                 throw new OperationCanceledException();
             },
         };

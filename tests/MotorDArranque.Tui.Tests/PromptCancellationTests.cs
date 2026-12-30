@@ -24,10 +24,7 @@ public class PromptCancellationTests
         var input = new CancellableTestInput();
         AnsiConsole.Console = new TestInputConsole(host.Console, input);
         var interrupts = new ManualInterruptSource();
-        OperationCanceller canceller = TestCanceller.WithProbe(
-            new ScriptedCancelKeyProbe(),
-            interrupts,
-            new RecordingInputInjector());
+        OperationCanceller canceller = TestCanceller.With(interrupts, new RecordingInputInjector());
         return (input, interrupts, canceller);
     }
 
@@ -141,6 +138,24 @@ public class PromptCancellationTests
         interrupts.Raise();
 
         Assert.False(await prompt.WaitAsync(Timeout));
+    }
+
+    [Fact]
+    public async Task TextPrompt_TypingQ_IsOrdinaryText_AndDoesNotCancelThePrompt()
+    {
+        using var host = new TestConsoleHost();
+        (CancellableTestInput input, ManualInterruptSource interrupts, OperationCanceller canceller) =
+            ArrangeWithCancellableConsole(host);
+        using IDisposable subscription = canceller.AttachToConsole();
+
+        Task<string> prompt = UiPrompt.TextAsync(canceller, new TextPrompt<string>("Pesquisar?").AllowEmpty());
+        await input.Waiting.WaitAsync(Timeout);
+        input.PushText("q");
+        input.PushKey(ConsoleKey.Enter);
+
+        // "q" is plain text: nothing intercepts it as a cancel key anymore; only Ctrl+C cancels.
+        Assert.Equal("q", await prompt.WaitAsync(Timeout));
+        _ = interrupts;
     }
 
     [Fact]

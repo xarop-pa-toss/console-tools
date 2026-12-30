@@ -61,8 +61,8 @@ public class CompositionRootTests
 
         OperationCanceller canceller = provider.GetRequiredService<OperationCanceller>();
         Assert.Same(canceller, provider.GetRequiredService<OperationCanceller>());
-        Assert.IsType<ConsoleCancelKeyProbe>(provider.GetRequiredService<ICancelKeyProbe>());
         Assert.IsType<ConsoleInterruptSource>(provider.GetRequiredService<IConsoleInterruptSource>());
+        Assert.IsType<WindowsConsoleInputInjector>(provider.GetRequiredService<IConsoleInputInjector>());
     }
 
     [Fact]

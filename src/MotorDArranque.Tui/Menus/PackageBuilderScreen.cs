@@ -23,7 +23,7 @@ namespace MotorDArranque.Tui.Menus;
 /// and dedup rules live in <see cref="PackageBuilder"/>. Installed programs are shown through the same
 /// filter mode the operator chose for the inventory view (installed-by / managed-by WinGet-Loja), so the
 /// builder and the list agree; the updates-only toggle is an inventory-table refinement and is not applied.
-/// Cancelling a load or a search (Ctrl+C / "q" on the live status) returns to the builder menu silently
+/// Cancelling a load or a search (Ctrl+C on the live status) returns to the builder menu silently
 /// with the picks already made intact — the cancellation is logged, never announced in a panel.
 /// </para>
 /// <para>

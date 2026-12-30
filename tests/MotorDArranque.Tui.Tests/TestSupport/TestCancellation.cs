@@ -3,37 +3,6 @@ using MotorDArranque.Tui.Cancellation;
 namespace MotorDArranque.Tui.Tests.TestSupport;
 
 /// <summary>
-/// Key probe driven by a test: returns the scripted answers (false once exhausted) and counts how often
-/// the watcher polled it, so tests can prove the watcher stops when the operation ends.
-/// </summary>
-internal sealed class ScriptedCancelKeyProbe(params bool[] answers) : ICancelKeyProbe
-{
-    private readonly Queue<bool> _answers = new(answers);
-    private readonly object _gate = new();
-    private int _calls;
-
-    public int Calls
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return _calls;
-            }
-        }
-    }
-
-    public bool TryConsumeCancelKey()
-    {
-        lock (_gate)
-        {
-            _calls++;
-            return _answers.Count > 0 && _answers.Dequeue();
-        }
-    }
-}
-
-/// <summary>
 /// Test double for the Ctrl+C source: records subscriptions and lets the test raise the interrupt the way
 /// the console would, without touching <see cref="Console"/>.
 /// </summary>
@@ -130,15 +99,12 @@ internal sealed class RecordingInputInjector : IConsoleInputInjector
 /// <summary>Factory helpers so each test builds an <see cref="OperationCanceller"/> over fake console seams.</summary>
 internal static class TestCanceller
 {
-    private static readonly TimeSpan FastPoll = TimeSpan.FromMilliseconds(5);
+    /// <summary>A canceller whose interrupt source never fires (the "no operator interrupt" baseline).</summary>
+    public static OperationCanceller Quiet() => new(new ManualInterruptSource(), new RecordingInputInjector());
 
-    /// <summary>A canceller that never sees a key press (the "no operator interrupt" baseline for flow tests).</summary>
-    public static OperationCanceller Quiet() => new(new ScriptedCancelKeyProbe(), new ManualInterruptSource(), new RecordingInputInjector(), FastPoll);
-
-    /// <summary>A canceller over the given key-probe answers, interrupt source and input injector.</summary>
-    public static OperationCanceller WithProbe(
-        ICancelKeyProbe probe,
+    /// <summary>A canceller over the given interrupt source and input injector.</summary>
+    public static OperationCanceller With(
         IConsoleInterruptSource? interrupts = null,
         IConsoleInputInjector? injector = null)
-        => new(probe, interrupts ?? new ManualInterruptSource(), injector ?? new RecordingInputInjector(), FastPoll);
+        => new(interrupts ?? new ManualInterruptSource(), injector ?? new RecordingInputInjector());
 }

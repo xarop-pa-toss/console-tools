@@ -19,7 +19,7 @@ namespace MotorDArranque.Tui.Startup;
 /// winget export), so an outdated App Installer is surfaced there instead of as a startup prompt.
 /// </para>
 /// <para>
-/// Both runs happen inside an <see cref="OperationScope"/>: Ctrl+C / "q" cancels the child process tree
+/// Both runs happen inside an <see cref="OperationScope"/>: Ctrl+C cancels the child process tree
 /// (Core's process runner) and surfaces as <see cref="OperationCanceledException"/>; there is no menu yet,
 /// so <c>Program.cs</c> treats a cancelled startup as a clean exit. The reinstall status line carries the
 /// cancel hint.
@@ -47,7 +47,7 @@ public sealed class WingetStartupChecks(
     public async Task<bool> RunAsync(CancellationToken cancellationToken = default)
     {
         ProcessRunResult probe;
-        await using (OperationScope scope = canceller.Begin(cancellationToken))
+        using (OperationScope scope = canceller.Begin(cancellationToken))
         {
             probe = await processRunner.RunAsync(
                 new ProcessRunRequest
@@ -127,7 +127,7 @@ public sealed class WingetStartupChecks(
                 Markup.Escape(OperationCanceller.WithHint("A instalar o WinGet...")),
                 async _ =>
                 {
-                    await using OperationScope scope = canceller.Begin(cancellationToken);
+                    using OperationScope scope = canceller.Begin(cancellationToken);
                     result = await processRunner.RunAsync(request, scope.Token);
                 });
 

@@ -17,7 +17,7 @@ namespace MotorDArranque.Tui.Menus;
 /// <remarks>
 /// <para>
 /// Export and import are long winget operations: each runs inside an <see cref="OperationScope"/> with the
-/// cancel hint in its status line, so Ctrl+C or "q" cancels the winget child (Core's process runner kills
+/// cancel hint in its status line, so Ctrl+C cancels the winget child (Core's process runner kills
 /// the tree) and the flow returns silently to the main menu — no cancellation notice.
 /// </para>
 /// <para>
@@ -71,7 +71,7 @@ public sealed class PackagesScreen(
                 Markup.Escape(OperationCanceller.WithHint("A exportar o manifesto...")),
                 async _ =>
                 {
-                    await using OperationScope scope = canceller.Begin(cancellationToken);
+                    using OperationScope scope = canceller.Begin(cancellationToken);
                     return await softwareTool.ExportManifestAsync(progress: null, cancellationToken: scope.Token);
                 });
 
@@ -153,7 +153,7 @@ public sealed class PackagesScreen(
                 Markup.Escape(OperationCanceller.WithHint("A importar o manifesto...")),
                 async _ =>
                 {
-                    await using OperationScope scope = canceller.Begin(cancellationToken);
+                    using OperationScope scope = canceller.Begin(cancellationToken);
                     return await softwareTool.ImportManifestAsync(manifest, progress: null, cancellationToken: scope.Token);
                 });
 

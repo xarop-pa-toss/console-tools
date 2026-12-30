@@ -132,7 +132,7 @@ public class PackageOperationsTests
                 calls.Add(request.Id);
                 if (request.Id == "Second.Pkg")
                 {
-                    // The operator presses Ctrl+C / "q" while the second package is running: Core kills the
+                    // The operator presses Ctrl+C while the second package is running: Core kills the
                     // winget child and throws OperationCanceledException.
                     caller.Cancel();
                     throw new OperationCanceledException();
@@ -158,7 +158,7 @@ public class PackageOperationsTests
         Assert.True(outcome.Succeeded);
         // The interrupted package has no outcome and the packages after it were never started.
         Assert.Equal(new[] { "First.Pkg", "Second.Pkg" }, calls);
-        Assert.Contains("q / Ctrl+C cancela", host.Console.Output);
+        Assert.Contains("Ctrl+C cancela", host.Console.Output);
     }
 
     [Fact]
@@ -238,7 +238,7 @@ public class PackageOperationsTests
     {
         string status = PackageOperations.StatusText(SoftwareOperationKind.Install, "Evil.[red]Pkg");
 
-        Assert.Contains("q / Ctrl+C cancela", status);
+        Assert.Contains("Ctrl+C cancela", status);
         Assert.Contains("Evil.[[red]]Pkg", status);
     }
 

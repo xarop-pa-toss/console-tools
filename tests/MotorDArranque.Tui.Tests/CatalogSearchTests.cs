@@ -8,7 +8,7 @@ public class CatalogSearchTests
     public void StatusText_NamesTheTrimmedQuery_AndCarriesTheCancelHint()
     {
         Assert.Equal(
-            "A procurar 'git' no catálogo... · q / Ctrl+C cancela",
+            "A procurar 'git' no catálogo... · Ctrl+C cancela",
             CatalogSearch.StatusText("  git  "));
     }
 }

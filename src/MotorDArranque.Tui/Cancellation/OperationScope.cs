@@ -2,36 +2,30 @@ namespace MotorDArranque.Tui.Cancellation;
 
 /// <summary>
 /// The cancellation lifetime of one long TUI operation: its <see cref="Token"/> is linked to the caller's
-/// token and is cancelled when the operator presses Ctrl+C or "q" while the scope is open.
+/// token and is cancelled when the operator presses Ctrl+C while the scope is open.
 /// </summary>
 /// <remarks>
-/// Opening the scope starts the "q" key watcher; disposing it stops the watcher (awaited on the async
-/// dispose path) and detaches the scope from the <see cref="OperationCanceller"/>, so a later interrupt can
-/// never cancel a finished operation. Use <c>await using</c> so the watcher task is fully stopped before
-/// the operation returns.
+/// Disposing the scope detaches it from the <see cref="OperationCanceller"/> and disposes its token source,
+/// so a later interrupt can never cancel a finished operation. Use <c>using</c> around the blocking call.
 /// </remarks>
-public sealed class OperationScope : IDisposable, IAsyncDisposable
+public sealed class OperationScope : IDisposable
 {
     private readonly OperationCanceller _owner;
     private readonly CancellationTokenSource _source;
-    private readonly CancelKeyWatcher _watcher;
     private int _ended;
 
     internal OperationScope(
         OperationCanceller owner,
-        CancellationToken cancellationToken,
-        ICancelKeyProbe keyProbe,
-        TimeSpan pollInterval)
+        CancellationToken cancellationToken)
     {
         _owner = owner;
         _source = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        _watcher = new CancelKeyWatcher(keyProbe, pollInterval, () => Cancel());
         Token = _source.Token;
     }
 
     /// <summary>
-    /// Token for the operation's Core calls: cancelled by the operator's interrupt (Ctrl+C / "q") or by
-    /// the caller's own token.
+    /// Token for the operation's Core calls: cancelled by the operator's Ctrl+C or by the caller's own
+    /// token.
     /// </summary>
     public CancellationToken Token { get; }
 
@@ -70,22 +64,6 @@ public sealed class OperationScope : IDisposable, IAsyncDisposable
         }
 
         _owner.Remove(this);
-        _watcher.Stop();
         _source.Dispose();
     }
-
-    /// <inheritdoc />
-    public async ValueTask DisposeAsync()
-    {
-        if (Interlocked.Exchange(ref _ended, 1) != 0)
-        {
-            return;
-        }
-
-        _owner.Remove(this);
-        await _watcher.StopAsync().ConfigureAwait(false);
-        _source.Dispose();
-    }
-
-    internal void Start() => _watcher.Start();
 }

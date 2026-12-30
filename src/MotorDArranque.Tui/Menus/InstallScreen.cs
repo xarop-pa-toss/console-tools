@@ -25,7 +25,7 @@ namespace MotorDArranque.Tui.Menus;
 /// available version.
 /// </para>
 /// <para>
-/// Both long steps stay cancellable (Ctrl+C / "q" on the live status): a cancelled search returns to the
+/// Both long steps stay cancellable (Ctrl+C on the live status): a cancelled search returns to the
 /// queue silently with the picks intact (the cancellation is only logged, no panel); a cancelled install
 /// batch keeps the outcomes of the packages that already completed and is summarized honestly by
 /// <see cref="PackageOperations.Summarize(SoftwareOperationKind, PackageBatchResult)"/>.
